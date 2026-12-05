@@ -9,7 +9,7 @@ import threading
 import time
 
 from . import __version__, paths
-from .region import DEFAULT, PRESETS, Profiles, Region
+from .region import DEFAULT, PRESETS, Profiles, Region, answers_region
 
 HOTKEYS = {"ctrl+alt+f9": "pause", "ctrl+alt+f10": "now"}
 
@@ -80,7 +80,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     source = capture.WindowCapture(win.hwnd)
     pipe = Pipeline(source=source, engine=RapidEngine(), notebook=Notebook(paths.notebook_path()), game=args.game,
-                    region=region, dictionary=dictionary, translator=translator,
+                    region=region, dictionary=dictionary, translator=translator, answers=answers_region(key),
                     client=functools.partial(capture.client_box, win.hwnd),
                     on_event=lambda e: print(f"[{'new' if e.is_new else 'seen'}] {e.speaker or '-'}: {e.de}"
                                              + (f"\n      {e.ru}" if e.ru else "")),

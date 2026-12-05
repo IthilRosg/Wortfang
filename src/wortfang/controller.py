@@ -21,7 +21,7 @@ from .hotkeys import Hotkeys
 from .ocr import Engine, RapidEngine, read_dialog
 from .pipeline import Event, Pipeline, Status
 from .quality import assess
-from .region import PRESETS, Profiles, Region
+from .region import PRESETS, Profiles, Region, answers_region
 from .settings import Settings
 from .textutil import clean, repair_text
 
@@ -178,6 +178,7 @@ class Capture:
             self._pipe = pipe = Pipeline(
                 source=self._source, engine=self.engine, notebook=notebook, game=game, region=region,
                 dictionary=dictionary, translator=translator,
+                answers=answers_region(window.exe or window.title),
                 client=functools.partial(capture.client_box, window.hwnd),
                 on_event=lambda e: self._post("event", e),
                 on_status=lambda s: self._post("status", dataclasses.replace(s)))

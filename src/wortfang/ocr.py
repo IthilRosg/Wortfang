@@ -70,6 +70,7 @@ class Reading:
 
 
 _TERMINAL = re.compile(r"[.!?…,;:]$")
+ANSWER_DARK = 90          # grey level under which the plate behind an answer counts as dark (measured: ~45)
 
 
 def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
@@ -106,6 +107,29 @@ def _join(lines: list[Line]) -> str:
     return " ".join(l.text.strip() for l in ordered if l.text.strip())
 
 
+def _on_dark(img: np.ndarray, box: tuple[float, float, float, float], scale: float = 1.0) -> bool:
+    """True when a text line sits on a dark background (the player's answer buttons: white text on dark rounded
+    plates). Median of the padded box, so the text pixels themselves do not matter."""
+    x0, y0, x1, y1 = (v / scale for v in box)
+    pad = max(3.0, 0.35 * (y1 - y0))
+    patch = img[max(0, int(y0 - pad)):int(y1 + pad) + 1, max(0, int(x0 - pad)):int(x1 + pad) + 1]
+    if patch.size == 0:
+        return False
+    gray = patch.mean(axis=2) if patch.ndim == 3 else patch
+    return float(np.median(gray)) < ANSWER_DARK
+
+
+def group_buttons(lines: list[Line]) -> list[list[Line]]:
+    """Lines of one button wrap onto 2-3 rows that touch each other; between buttons there is a clear gap."""
+    groups: list[list[Line]] = []
+    for l in sorted(lines, key=lambda l: (l.box[1] + l.box[3]) / 2):
+        if groups and l.box[1] - max(g.box[3] for g in groups[-1]) <= 0.4 * l.height:
+            groups[-1].append(l)
+        else:
+            groups.append([l])
+    return groups
+
+
 def _score(lines: list[Line]) -> float:
     if not lines:
         return 0.0
@@ -124,11 +148,16 @@ def _resize(img: np.ndarray, scale: float) -> np.ndarray:
 
 
 def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
-                scales: tuple[float, ...] = (1.0, 1.5, 0.75, 2.0)) -> Reading | None:
-    """Read the dialogue crop; None if nothing legible was found."""
+                scales: tuple[float, ...] = (1.0, 1.5, 0.75, 2.0), answers: bool = False) -> Reading | None:
+    """Read the dialogue crop; None if nothing legible was found.
+
+    With `answers` the crop is the area of the player's answer buttons: only text on dark plates counts, there is
+    no name plate, and the text of each button is a row of its own (rows are joined with a newline)."""
     best: tuple[float, list[Line], float] | None = None
     for scale in scales:
         lines = engine.read(_resize(img, scale))
+        if answers:
+            lines = [l for l in lines if _on_dark(img, l.box, scale)]
         if not lines and scale == scales[0]:
             return None                       # nothing detected at the natural size: an empty area, do not retry
         score = _score(lines)
@@ -139,8 +168,12 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
     if best is None or not best[1]:
         return None
     _, lines, scale = best
-    speaker, body = split_speaker(lines)
-    text = _join(body)
+    if answers:
+        speaker, body = "", lines
+        text = "\n".join(_join(g) for g in group_buttons(lines))
+    else:
+        speaker, body = split_speaker(lines)
+        text = _join(body)
     if not text:
         return None
     weight = sum(len(l.text) for l in body) or 1

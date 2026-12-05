@@ -20,6 +20,17 @@ PRESETS = {
     "petitplanet.exe": DEFAULT,                 # Petit Planet (process name confirmed with `python -m wortfang windows`)
 }
 
+# Where the player's answer buttons (white text on dark plates) can appear. In Petit Planet they hang next to the
+# player's character, so their place follows the camera: a wide area above the speech bubble (0.79 of the height).
+ANSWER_PRESETS = {
+    "petitplanet.exe": (0.30, 0.20, 0.68, 0.59),
+}
+
+
+def answers_region(key: str) -> "Region | None":
+    preset = ANSWER_PRESETS.get(key.casefold())
+    return Region(*preset) if preset else None
+
 
 @dataclass(frozen=True)
 class Region:

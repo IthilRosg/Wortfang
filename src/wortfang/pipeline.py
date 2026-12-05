@@ -6,6 +6,7 @@ capture. Dialogue text is never written to the log, only its length.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -24,14 +25,15 @@ from .dictionary import Dictionary
 from .enrich import enrich
 from .frames import StillDetector, is_blank, to_gray_small
 from .ocr import Engine, read_dialog
-from .quality import assess
+from .quality import Quality, assess
 from .region import Region
 from .textutil import clean, key, repair_text
 from .translate import Translator
 
 log = logging.getLogger(__name__)
 
-MAX_STALE = 5            # re-reads allowed when the picture changed during OCR (then take what we have)
+PLAYER = "Игрок"        # speaker label of the answer buttons offered to the player
+MAX_STALE = 5           # re-reads allowed when the picture changed during OCR (then take what we have)
 HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
 MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
@@ -75,9 +77,18 @@ class Pipeline:
     min_confidence: float = 0.6
     on_event: Callable[[Event], None] | None = None
     on_status: Callable[[Status], None] | None = None
+    answers: Region | None = None      # where the player's answer buttons show up: a second look with its own settle detector
+    choices: bool = False              # this pipeline reads the answer buttons (set for the second look only)
 
     def __post_init__(self) -> None:
         self.status = Status()
+        self._answers: Pipeline | None = None
+        if self.answers is not None and not self.choices:
+            self._answers = Pipeline(
+                source=self.source, engine=self.engine, notebook=self.notebook, game=self.game, region=self.answers,
+                dictionary=self.dictionary, translator=self.translator, names=self.names, client=self.client,
+                clock=self.clock, ocr_timeout=self.ocr_timeout, idle_warn=float("inf"),
+                min_confidence=self.min_confidence, choices=True, on_event=self._answer_event)
         self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
         self._inflight: Future | None = None
@@ -97,7 +108,15 @@ class Pipeline:
         self._held_at = 0.0
 
     # --- controls (hotkeys / UI) --------------------------------------------
+    def _answer_event(self, ev: Event) -> None:
+        if ev.is_new:
+            self.status.recorded += 1
+        if self.on_event:
+            self.on_event(ev)
+
     def pause(self, paused: bool = True) -> None:
+        if self._answers is not None:
+            self._answers.pause(paused)
         self._paused = paused
         if paused:
             self.still.reset()
@@ -121,6 +140,17 @@ class Pipeline:
 
     # --- one step -----------------------------------------------------------
     def poll(self) -> Event | None:
+        ev = self._poll()
+        if self._answers is not None:
+            try:
+                extra = self._answers.poll()
+                ev = ev or extra
+            except Exception:                      # the answer buttons must never stop the dialogue capture
+                self.status.errors += 1
+                log.exception("answer buttons step failed")
+        return ev
+
+    def _poll(self) -> Event | None:
         if self._paused:
             return None
         if self._held is not None and self.clock() - self._held_at >= HELD_TIMEOUT and self._inflight is None:
@@ -191,7 +221,7 @@ class Pipeline:
     def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool) -> Event | None:
         if self._inflight is None:
             self._set("reading")
-            self._inflight = self._pool.submit(read_dialog, self.engine, crop)
+            self._inflight = self._pool.submit(functools.partial(read_dialog, answers=self.choices), self.engine, crop)
             self._inflight_ctx = (thumb, forced)
             wait = self.ocr_timeout
         elif not self._inflight.done():
@@ -224,14 +254,23 @@ class Pipeline:
             self._release_held(None)               # the box is gone: the line held back is the last one of the scene
             self._miss()
             return self._store() if self._queue else None
-        text = repair_text(clean(reading.text))
-        q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
+        speaker = reading.speaker
+        if self.choices:
+            speaker = PLAYER
+            options = [o for o in (repair_text(clean(x)) for x in reading.text.split("\n"))
+                       if assess(o, confidence=reading.conf, min_confidence=self.min_confidence).ok]
+            text = "\n".join(options)              # a button that is no German sentence is left out, the rest stays
+            q = (assess(" ".join(options), confidence=reading.conf, min_confidence=self.min_confidence) if options
+                 else Quality(0, 0, 0.0, False, "no answers"))
+        else:
+            text = repair_text(clean(reading.text))
+            q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
             self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
             # no back-off here: dialogue is on screen, so waiting longer only loses lines (live run: 6 -> 24 s)
             if q.ok:                          # ...or the player clicked on: keep this line until we know which
                 self._release_held(text)
-                self._held = (text, reading.speaker)
+                self._held = (text, speaker)
                 self._held_at = now
             log.debug("picture changed during OCR; reading again once it settles")
             return self._store() if self._queue else None
@@ -249,14 +288,15 @@ class Pipeline:
         else:
             self._repeats, self._last_key = 0, k
         self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._repeats)
-        line = text if forced else self._stab.feed(text, reading.speaker)
+        line = text if forced else self._stab.feed(text, speaker)
         if line:
-            self._enqueue(line, reading.speaker)
+            self._enqueue(text if self.choices else line, speaker)      # (the stabiliser flattens the line breaks)
         return self._store() if self._queue else None
 
     def _enqueue(self, line: str, speaker: str) -> None:
-        self.status.seen += 1
-        self._queue.append((line, speaker))        # kept until the notebook has really accepted it
+        for one in (line.split("\n") if self.choices else [line]):    # every answer button is a line of its own
+            self.status.seen += 1
+            self._queue.append((one, speaker))     # kept until the notebook has really accepted it
 
     def _release_held(self, text: str | None) -> None:
         """Decide what became of the line held back while OCR ran: the same line typed out further (or read
@@ -266,7 +306,7 @@ class Pipeline:
             return
         line = self._stab.feed(held[0], held[1])
         if line:
-            self._enqueue(line, held[1])
+            self._enqueue(held[0] if self.choices else line, held[1])
 
     def _store(self) -> Event:
         line, speaker = self._queue[0]
@@ -311,3 +351,5 @@ class Pipeline:
                 self._set("error", "Сбой, пробую снова")
                 stop.wait(pause)
         self._pool.shutdown(wait=False, cancel_futures=True)
+        if self._answers is not None:
+            self._answers._pool.shutdown(wait=False, cancel_futures=True)
