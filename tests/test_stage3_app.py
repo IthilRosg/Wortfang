@@ -138,7 +138,7 @@ def app(tmp_path, monkeypatch):
     for i, (lemma, ru) in enumerate([("Hund", "собака"), ("Katze", "кошка"), ("Haus", "")]):
         n.add_dialog("Heartopia", f"Satz {i} mit {lemma} und noch mehr Text.", "", [(C(lemma), ru, "m")])
     try:
-        a = App(Settings(check_updates=False, overlay=False), n)
+        a = App(Settings(check_updates=False, overlay=False), n, offer_models=False)
     except tk.TclError as e:
         n.close()
         pytest.skip(f"no display: {e}")

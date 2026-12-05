@@ -158,7 +158,8 @@ class Capture:
                 local = Local(paths.model_dir())
                 translator = local if local.available() else None
                 if translator is None:
-                    self._post("note", "Модель перевода не найдена: реплики сохраняются без перевода")
+                    self._post("note", "Модель перевода не найдена: реплики сохраняются без перевода "
+                                      "(кнопка «Модель перевода…» во вкладке «Захват»)")
             notebook = Notebook(paths.notebook_path())
             self._source = capture.WindowCapture(window.hwnd)
             self._pipe = pipe = Pipeline(

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "base_url": "https://github.com/IthilRosg/Wortfang/releases/download/models-1/",
+  "files": [
+    {"name": "model.bin", "size": 242171023, "sha256": "2534ced3ddba7feeb35745f4039a4133ac660ffcfd615e45a442471097803cf0"},
+    {"name": "shared_vocabulary.json", "size": 2148905, "sha256": "5b8652a61db35b73b254f0390930e7174ed1bfa047acc5b2df082ff97c03c911"},
+    {"name": "source.spm", "size": 822915, "sha256": "dde526685600b958138d2b3863bf9b8be10774bf8a99573aede7db619c9b5eb0"},
+    {"name": "target.spm", "size": 1009491, "sha256": "3341e4c42304e509ef8068c1b0726be116a8ad90b513c62638db210bf47b4fb6"},
+    {"name": "config.json", "size": 233, "sha256": "72901fbd8abd89fb5cf4a388f26fc681f5c4c58a1e1a88b30b879f107270e7ee"}
+  ]
+}

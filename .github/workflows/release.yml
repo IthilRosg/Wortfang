@@ -1,7 +1,9 @@
 name: Release
-# Push a tag like v0.3.0 to publish Wortfang-0.3.0-win64.zip. GitHub records the asset's SHA-256
-# ("digest"), which the in-app updater (src/wortfang/update.py) checks before accepting the download.
-# NOTE: until stage 4 (launcher/packaging) the archive holds the sources only.
+# Push a tag like v0.3.0 to publish:
+#   Wortfang-0.3.0-setup.exe  - the installer (per-user, no admin rights)
+#   Wortfang-0.3.0-win64.zip  - the same program as a portable folder; its SHA-256 ("digest", recorded by GitHub)
+#                               is what the in-app updater (src/wortfang/update.py) checks.
+# The translation model is NOT part of either file: it is the separate `models-1` release (tools/pack_models.py).
 on:
   push:
     tags: ["v*"]
@@ -17,15 +19,22 @@ jobs:
       - run: uv run pytest -q
         env:
           PYTHONIOENCODING: utf-8
-      - name: Package
+      - name: Check the tag matches the version in the code
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          mkdir -p dist/Wortfang
-          cp -r src pyproject.toml THIRD_PARTY.txt dist/Wortfang/
-          cd dist && 7z a "Wortfang-${VERSION}-win64.zip" Wortfang
+          CODE=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/wortfang/__init__.py)
+          test "$CODE" = "${GITHUB_REF_NAME#v}" || { echo "tag ${GITHUB_REF_NAME} != code version $CODE"; exit 1; }
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build (PyInstaller + installer)
+        run: uv run python tools/build.py --installer
+      - name: Self-test of the packaged program
+        shell: bash
+        run: |
+          export WORTFANG_HOME="$RUNNER_TEMP/wf"; mkdir -p "$WORTFANG_HOME"
+          ./dist/Wortfang/Wortfang.exe selftest "$WORTFANG_HOME/report.json" || { cat "$WORTFANG_HOME/report.json"; exit 1; }
       - name: Publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Wortfang-*-win64.zip --title "Wortfang ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/Wortfang-*-win64.zip dist/Wortfang-*-setup.exe --title "Wortfang ${GITHUB_REF_NAME#v}" --generate-notes

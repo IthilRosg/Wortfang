@@ -28,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="open the app window (the default)")
     sub.add_parser("windows", help="list capturable windows")
+    st = sub.add_parser("selftest", help="check that OCR, dictionary and native modules work; write a JSON report")
+    st.add_argument("report", nargs="?", help="where to write the report (default: print it)")
     r = sub.add_parser("run", help="watch a game window and record its dialogue")
     r.add_argument("--window", required=True, help="part of the window title or the exe name")
     r.add_argument("--game", default="Heartopia", help="name stored with each dialogue line")
@@ -115,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_windows()
     if args.cmd == "run":
         return cmd_run(args)
+    if args.cmd == "selftest":
+        from .selftest import run
+        return run(args.report)
     from .ui.app import main as gui
     return gui()
 

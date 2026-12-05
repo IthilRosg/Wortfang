@@ -16,8 +16,13 @@ def notebook_path() -> Path:
     return data_dir() / "notebook.sqlite"
 
 
+BUNDLED = Path(__file__).resolve().parent / "data"
+
+
 def dictionary_path() -> Path:
-    return data_dir() / "dictionary.sqlite"
+    """The user's own dictionary if there is one, otherwise the one shipped with the program."""
+    own = data_dir() / "dictionary.sqlite"
+    return own if own.exists() else BUNDLED / "dictionary.sqlite"
 
 
 def model_dir() -> Path:

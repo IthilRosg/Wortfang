@@ -19,7 +19,8 @@ class Settings:
     overlay: bool = True               # small status dot over the game while capturing
     speak: bool = True                 # read German aloud when a German voice exists
     new_per_session: int = 20          # new cards offered per review session
-    geometry: str = ""                 # main window size/position
+    ask_models: bool = True            # offer to download the translation model at start-up while it is missing
+    geometry: str = ""               # main window size/position
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":

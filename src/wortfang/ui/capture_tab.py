@@ -7,7 +7,7 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
-from .. import capture, controller, diagnostics, paths, update
+from .. import capture, controller, diagnostics, models, paths, update
 from ..pipeline import Event, Status
 from ..region import PRESETS, Profiles, Region
 from .common import WrapLabel
@@ -101,7 +101,17 @@ class CaptureTab(ttk.Frame):
         ttk.Button(opts, text="Сохранить диагностику…", command=self.save_diagnostics).grid(
             row=0, column=2, rowspan=2, sticky="e", padx=(16, 0))
         opts.columnconfigure(2, weight=1)
+        model_row = ttk.Frame(opts)
+        model_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Button(model_row, text="Модель перевода…", command=app.open_models).pack(side="left")
+        self.model_label = ttk.Label(model_row, text="", foreground="#777777")
+        self.model_label.pack(side="left", padx=8)
+        self.refresh_model_state()
         self.refresh_windows()
+
+    def refresh_model_state(self) -> None:
+        self.model_label.configure(text="установлена" if models.installed()
+                                   else "не скачана: реплики сохраняются без перевода")
 
     # --- window list ---------------------------------------------------------------
     def refresh_windows(self) -> None:

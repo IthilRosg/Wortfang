@@ -8,12 +8,13 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
 
-from .. import __version__, logsetup, paths, speech, update
+from .. import __version__, logsetup, models, paths, speech, update
 from ..controller import Capture
 from ..db import Notebook
 from ..settings import Settings
 from .capture_tab import CaptureTab
 from .dictionary_tab import DictionaryTab
+from .models_dialog import ModelsDialog
 from .overlay import Overlay
 from .review_tab import ReviewTab
 
@@ -23,7 +24,7 @@ DEFAULT_GEOMETRY = "980x720"
 
 
 class App(tk.Tk):
-    def __init__(self, settings: Settings | None = None, notebook: Notebook | None = None):
+    def __init__(self, settings: Settings | None = None, notebook: Notebook | None = None, offer_models: bool = True):
         super().__init__()
         self.settings = settings or Settings.load()
         self.nb = notebook or Notebook(paths.notebook_path())
@@ -32,6 +33,7 @@ class App(tk.Tk):
         self.overlay = Overlay(self)
         self._found: queue.Queue = queue.Queue()
         self._dirty = False
+        self._models_dialog: ModelsDialog | None = None
 
         self.title(f"Wortfang {__version__}")
         self.geometry(self.settings.geometry or DEFAULT_GEOMETRY)
@@ -55,6 +57,8 @@ class App(tk.Tk):
         self.review_tab.refresh()
         threading.Thread(target=self._probe, name="startup-probe", daemon=True).start()
         self.after(POLL_MS, self._poll)
+        if offer_models:
+            self.after(700, self._offer_models)
 
     # --- shared actions ------------------------------------------------------------------------
     def overlay_for(self, hwnd: int) -> None:
@@ -66,6 +70,21 @@ class App(tk.Tk):
             self.overlay.hide()
         elif self.capture.running and self.capture._hwnd:
             self.overlay.show(self.capture._hwnd)
+
+    def open_models(self, on_done=None) -> None:
+        if self._models_dialog is not None and self._models_dialog.winfo_exists():
+            self._models_dialog.lift()
+            return
+
+        def done(ok: bool) -> None:
+            self.capture_tab.refresh_model_state()
+            if on_done:
+                on_done(ok)
+        self._models_dialog = ModelsDialog(self, done)
+
+    def _offer_models(self) -> None:
+        if self.settings.ask_models and self.settings.translate and not models.installed():
+            self.open_models()
 
     def notebook_changed(self) -> None:
         """New words arrived from the capture thread: refresh the visible screens soon (not on every line)."""

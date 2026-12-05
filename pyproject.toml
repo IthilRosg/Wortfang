@@ -11,15 +11,16 @@ dependencies = [
   "simplemma>=1.1",
   "wordfreq>=3.1",
   "genanki>=0.13.1",
+  "rapidocr>=3.10.0",
+  "onnxruntime>=1.32.0",
+  "windows-capture>=2.0.1",
 ]
 
 [dependency-groups]
 dev = [
-    "dxcam>=0.3.0",
-    "onnxruntime>=1.32.0",
     "pytest>=8",
-    "rapidocr>=3.10.0",
-    "windows-capture>=2.0.1",
+    "pyinstaller>=6.11",
+    "dxcam>=0.3.0",
     "winrt-runtime>=4.2.1",
     "winrt-windows-foundation>=4!10.0.28000.2957",
     "winrt-windows-foundation-collections>=4!10.0.28000.2957",
