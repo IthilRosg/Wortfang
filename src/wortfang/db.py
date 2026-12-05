@@ -9,17 +9,59 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import srs
 from .dedupe import grows, related
 from .textutil import key
 
 SCHEMA_VERSION = 3
+ARTICLE = {"m": "der", "f": "die", "n": "das"}
+SESSION_GAP = timedelta(minutes=30)     # a pause this long ends a play session
 
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _utc(ts: str | datetime) -> str:
+    """Sortable UTC text (the `due` column compares as a string)."""
+    dt = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One vocabulary item with everything a card or an export needs."""
+    lemma: str
+    display: str
+    kind: str
+    gender: str          # 'm' | 'f' | 'n' | ''
+    gender_guess: bool
+    ru: str
+    ru_manual: bool
+    ru_auto: bool
+    known: bool
+    encounters: int
+    surface: str         # the form as it appeared in the latest example
+    example_de: str
+    example_ru: str
+    game: str
+    due: str | None
+    reps: int
+
+    @property
+    def article(self) -> str:
+        return ARTICLE.get(self.gender, "")
+
+    @property
+    def title(self) -> str:
+        """'der Hund' for nouns with a known gender, else the display form."""
+        return f"{self.article} {self.display}".strip()
 
 
 _V2 = """
@@ -221,3 +263,133 @@ class Notebook:
             sql += " LIMIT ?"
             args.append(limit)
         return self.db.execute(sql, args).fetchall()
+
+    # --- entries, cards, review (stage 3) ----------------------------------
+    _ENTRY_SQL = """SELECT l.lemma, l.display, l.kind, l.gender, l.gender_guess, l.ru, l.ru_manual, l.ru_auto,
+                   l.known,
+                   (SELECT COUNT(*) FROM occurrences o2 WHERE o2.lemma_id=l.id),
+                   COALESCE(o.surface, l.display), COALESCE(d.de, ''), COALESCE(d.ru, ''),
+                   COALESCE(g.name, ''), c.due, COALESCE(c.reps, 0)
+                 FROM lemmas l
+                 LEFT JOIN occurrences o ON o.id=(SELECT MAX(id) FROM occurrences WHERE lemma_id=l.id)
+                 LEFT JOIN dialogs d ON d.id=o.dialog_id
+                 LEFT JOIN games g ON g.id=d.game_id
+                 LEFT JOIN cards c ON c.lemma_id=l.id"""
+
+    @staticmethod
+    def _entry(r) -> Entry:
+        return Entry(r[0], r[1], r[2], r[3], bool(r[4]), r[5], bool(r[6]), bool(r[7]), bool(r[8]),
+                     r[9], r[10], r[11], r[12], r[13], r[14], r[15])
+
+    def entry(self, lemma: str) -> Entry | None:
+        row = self.db.execute(self._ENTRY_SQL + " WHERE l.lemma=?", (lemma,)).fetchone()
+        return self._entry(row) if row else None
+
+    def entries(self, *, search: str = "", show: str = "new", game: str = "",
+                since: str | None = None, limit: int | None = None) -> list[Entry]:
+        """Filtered list for the dictionary screen and for exports. Nothing is capped unless `limit` is given.
+
+        show: 'new' (not known), 'known', 'all', 'manual' (edited by hand), 'auto' (machine-translated),
+        'untranslated' (no meaning yet). `since` keeps lemmas seen at or after that time.
+        """
+        conds = {"new": "l.known=0", "known": "l.known=1", "all": "1", "manual": "l.ru_manual=1",
+                 "auto": "l.ru_auto=1", "untranslated": "l.ru=''"}
+        where, args = [conds[show]], []
+        if search.strip():
+            like = f"%{search.strip()}%"
+            where.append("(l.display LIKE ? OR l.ru LIKE ? OR l.lemma LIKE ?)")
+            args += [like, like, like]
+        if game:
+            where.append("EXISTS (SELECT 1 FROM occurrences x JOIN dialogs xd ON xd.id=x.dialog_id "
+                         "JOIN games xg ON xg.id=xd.game_id WHERE x.lemma_id=l.id AND xg.name=?)")
+            args.append(game)
+        if since:
+            where.append("EXISTS (SELECT 1 FROM occurrences s WHERE s.lemma_id=l.id AND s.seen>=?)")
+            args.append(since)
+        sql = self._ENTRY_SQL + " WHERE " + " AND ".join(where) + " ORDER BY l.id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
+        return [self._entry(r) for r in self.db.execute(sql, args)]
+
+    def games(self) -> list[str]:
+        return [r[0] for r in self.db.execute("SELECT name FROM games ORDER BY name")]
+
+    def update_entry(self, lemma: str, *, ru: str | None = None, gender: str | None = None,
+                     display: str | None = None) -> None:
+        """Manual edit: a changed translation is remembered as manual and is never overwritten again."""
+        if gender is not None and gender not in ("", "m", "f", "n"):
+            raise ValueError(f"gender must be m, f, n or empty, not {gender!r}")
+        with self.db:
+            if ru is not None:
+                self.db.execute("UPDATE lemmas SET ru=?, ru_manual=1, ru_auto=0 WHERE lemma=?", (ru.strip(), lemma))
+            if gender is not None:
+                self.db.execute("UPDATE lemmas SET gender=?, gender_guess=0 WHERE lemma=?", (gender, lemma))
+            if display is not None and display.strip():
+                self.db.execute("UPDATE lemmas SET display=? WHERE lemma=?", (display.strip(), lemma))
+
+    def stats(self) -> dict[str, int]:
+        def one(sql: str, *a) -> int:
+            return self.db.execute(sql, a).fetchone()[0]
+        ready = "FROM cards c JOIN lemmas l ON l.id=c.lemma_id WHERE l.known=0 AND l.ru<>'' AND "
+        return {
+            "lemmas": one("SELECT COUNT(*) FROM lemmas"),
+            "known": one("SELECT COUNT(*) FROM lemmas WHERE known=1"),
+            "dialogs": one("SELECT COUNT(*) FROM dialogs"),
+            "due": one("SELECT COUNT(*) " + ready + "c.due IS NOT NULL AND c.due<=?", _utc(self.now())),
+            "new": one("SELECT COUNT(*) " + ready + "c.due IS NULL"),
+        }
+
+    # --- spaced repetition --------------------------------------------------
+    def last_session_start(self) -> str | None:
+        """When the latest play session began: the start of the last run of lines with no 30-minute gap."""
+        rows = [datetime.fromisoformat(r[0]) for r in self.db.execute("SELECT seen FROM occurrences")]
+        if not rows:
+            return None
+        rows.sort(reverse=True)
+        start = rows[0]
+        for t in rows[1:]:
+            if start - t > SESSION_GAP:
+                break
+            start = t
+        return start.isoformat(timespec="seconds")
+
+    def due_cards(self, *, limit: int = 50, new_limit: int = 20, since: str | None = None) -> list[Entry]:
+        """Cards to review now: overdue first (oldest first), then new ones (newest words first).
+
+        Only words that have a meaning and are not marked known. `since` restricts to a session's words.
+        """
+        base = "SELECT l.lemma FROM cards c JOIN lemmas l ON l.id=c.lemma_id WHERE l.known=0 AND l.ru<>'' AND "
+        extra, args = "", []
+        if since:
+            extra = " AND EXISTS (SELECT 1 FROM occurrences s WHERE s.lemma_id=l.id AND s.seen>=?)"
+            args = [since]
+        due = [r[0] for r in self.db.execute(
+            base + "c.due IS NOT NULL AND c.due<=?" + extra + " ORDER BY c.due LIMIT ?",
+            [_utc(self.now()), *args, limit])]
+        room = min(new_limit, max(0, limit - len(due)))
+        fresh = [r[0] for r in self.db.execute(
+            base + "c.due IS NULL" + extra + " ORDER BY l.id DESC LIMIT ?", [*args, room])]
+        return [e for e in (self.entry(x) for x in due + fresh) if e]
+
+    def card_state(self, lemma: str) -> srs.State:
+        row = self.db.execute("SELECT c.interval_days, c.ease, c.reps, c.lapses FROM cards c "
+                              "JOIN lemmas l ON l.id=c.lemma_id WHERE l.lemma=?", (lemma,)).fetchone()
+        return srs.State(*row) if row else srs.State()
+
+    def review(self, lemma: str, grade: int) -> srs.State:
+        """Record an answer; returns the new card state."""
+        state, delay = srs.schedule(self.card_state(lemma), grade)
+        due = _utc(datetime.fromisoformat(self.now()) + delay)
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO cards(lemma_id) SELECT id FROM lemmas WHERE lemma=?", (lemma,))
+            self.db.execute(
+                "UPDATE cards SET due=?, interval_days=?, ease=?, reps=?, lapses=? "
+                "WHERE lemma_id=(SELECT id FROM lemmas WHERE lemma=?)",
+                (due, state.interval_days, state.ease, state.reps, state.lapses, lemma))
+        return state
+
+    def reset_card(self, lemma: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE cards SET due=NULL, interval_days=0, ease=2.5, reps=0, lapses=0 "
+                            "WHERE lemma_id=(SELECT id FROM lemmas WHERE lemma=?)", (lemma,))

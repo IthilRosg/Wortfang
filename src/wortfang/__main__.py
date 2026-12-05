@@ -1,7 +1,4 @@
-"""Command line: `python -m wortfang windows` lists windows, `python -m wortfang run --window TITLE` captures.
-
-The graphical shell comes in stage 3; this entry point is what it will drive.
-"""
+"""`python -m wortfang` opens the app window. For scripting: `windows` lists windows, `run --window TITLE` captures."""
 from __future__ import annotations
 
 import argparse
@@ -28,7 +25,8 @@ def _region(text: str) -> Region:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="wortfang", description="Wortfang: German game dialogue -> vocabulary notebook")
     p.add_argument("--version", action="version", version=f"Wortfang {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("gui", help="open the app window (the default)")
     sub.add_parser("windows", help="list capturable windows")
     r = sub.add_parser("run", help="watch a game window and record its dialogue")
     r.add_argument("--window", required=True, help="part of the window title or the exe name")
@@ -113,7 +111,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return cmd_windows() if args.cmd == "windows" else cmd_run(args)
+    if args.cmd == "windows":
+        return cmd_windows()
+    if args.cmd == "run":
+        return cmd_run(args)
+    from .ui.app import main as gui
+    return gui()
 
 
 if __name__ == "__main__":

@@ -97,3 +97,22 @@ def split_glued(word: str) -> str:
 def repair_text(text: str) -> str:
     """Apply `repair_word` and `split_glued` to each token, keeping everything else intact."""
     return TOKEN.sub(lambda m: split_glued(repair_word(m.group(0))), text)
+
+
+def split_highlight(text: str, word: str) -> list[tuple[str, bool]]:
+    """Cut `text` into (piece, is_the_word) so the UI/export can emphasise `word` (whole-word, case-insensitive).
+
+    All occurrences are marked; when the word is absent the text comes back as one plain piece.
+    """
+    if not word.strip() or not text:
+        return [(text, False)] if text else []
+    pattern = re.compile(rf"(?<![^\W\d_]){re.escape(word.strip())}(?![^\W\d_])", re.IGNORECASE)
+    out, pos = [], 0
+    for m in pattern.finditer(text):
+        if m.start() > pos:
+            out.append((text[pos:m.start()], False))
+        out.append((m.group(0), True))
+        pos = m.end()
+    if pos < len(text):
+        out.append((text[pos:], False))
+    return out or [(text, False)]

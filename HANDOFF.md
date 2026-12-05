@@ -37,10 +37,10 @@ Codex сделал версию 0.1 (`Wortfang-Windows-0.1-codex-original.zip` (
 
 ## Состояние репозитория
 Рабочее название — **Wortfang**, репозиторий `IthilRosg/Wortfang`. Пакет `src/wortfang`; этап 1 (БД v3, словарь, перевод,
-обогащение, проверка обновлений через GitHub Releases) и этап 2 (захват WGC, OCR, конвейер, горячие клавиши, CLI) готовы, 85 тестов.
+обогащение, проверка обновлений через GitHub Releases) этап 2 (захват WGC, OCR, конвейер, горячие клавиши, CLI) и этап 3 (интерфейс на Tkinter: захват, словарь, повторение SM-2, экспорт .apkg/txt, выбор области, озвучка, диагностика) готовы, 116 тестов (+2 пропущены).
 Исследование словаря и модели — `docs/RESEARCH-1.4-1.5.md`; журнал сборки — в конце `docs/Wortfang-PLAN.md`.
-Запуск: `uv run python -m wortfang windows` (список окон), `uv run python -m wortfang run --window Heartopia [--no-translate] [--seconds N]`.
-Проверка без игры: `uv run python tools/e2e_fake.py --phase 25`. Далее по плану: этап 3 (интерфейс).
+Запуск: `uv run python -m wortfang` открывает окно приложения; для скриптов `uv run python -m wortfang windows` (список окон), `uv run python -m wortfang run --window Heartopia [--no-translate] [--seconds N]`.
+Проверка без игры: `uv run python tools/e2e_fake.py --phase 25`. Далее по плану: этап 4 (упаковка и установщик), затем этап 5 (живая проверка, аудит).
 - `fixtures/heartopia_dialog_crop.png` — кроп диалога.
   Эталонный текст кропа: «Ach, egal! Während ich Obst pflücke, düse ich einfach in der Gegend herum und halte Ausschau,
   was da so wild los ist! Ähm, nein, ich meine, ich beseitige alle Gefahren!» (говорящий Elsasani).
