@@ -80,9 +80,12 @@ def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
     first, rest = ordered[0], ordered[1:]
     body_w = max(l.box[2] for l in rest) - min(l.box[0] for l in rest)
     words = first.text.split()
+    first_w = first.box[2] - first.box[0]
+    # a line that has only just started typing is as short as the name plate itself (live: "Mobai" / "IthilR")
+    just_started = len(rest) == 1 and body_w < 3 * first_w and len(rest[0].text) <= 12
     if (len(words) <= 3 and len(first.text) <= 24 and not _TERMINAL.search(first.text.strip())
             and first.box[3] <= rest[0].box[1] + first.height * 0.5
-            and (first.box[2] - first.box[0]) < 0.5 * max(body_w, 1)):
+            and (first_w < 0.5 * max(body_w, 1) or just_started)):
         return first.text.strip(), rest
     return "", ordered
 

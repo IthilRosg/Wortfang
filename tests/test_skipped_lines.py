@@ -94,6 +94,15 @@ def test_held_line_is_stored_when_nothing_follows_it():
     assert ev and ev.de == A and p.status.recorded == 1
 
 
+def test_name_plate_is_split_off_even_when_the_text_has_only_just_started():
+    from wortfang.ocr import Line, split_speaker
+    name, body = split_speaker([Line("Mobai", .99, (175, 30, 245, 58)), Line("IthilR", .98, (175, 78, 230, 98))])
+    assert name == "Mobai" and [l.text for l in body] == ["IthilR"]
+    # two short lines of a title card (nothing wider below) must not both be taken apart wrongly: long text stays text
+    name, _ = split_speaker([Line("Kapitel", .99, (0, 0, 70, 20)), Line("Der Anfang einer langen Reise", .98, (0, 24, 300, 44))])
+    assert name == "Kapitel"                                    # unchanged rule: narrower than half of the text
+
+
 def test_last_line_of_a_scene_is_kept_when_the_box_closes_during_ocr():
     p = make()
 
