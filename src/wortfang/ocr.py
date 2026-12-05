@@ -88,8 +88,18 @@ def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
 
 
 def _join(lines: list[Line]) -> str:
-    # Reading order: by text row (boxes on one row can differ by a few pixels), then left to right.
-    ordered = sorted(lines, key=lambda l: (round(l.box[1] / max(l.height, 1) / 0.7), l.box[0]))
+    # Reading order: top to bottom by the middle of each box; boxes whose middles are closer than half a line
+    # belong to one row (they can differ by a few pixels) and go left to right. Font size may change inside one
+    # bubble (a long reply is set smaller), so rows are not found by dividing the position by the height.
+    def mid(l: Line) -> float:
+        return (l.box[1] + l.box[3]) / 2
+    rows: list[list[Line]] = []
+    for l in sorted(lines, key=mid):
+        if rows and mid(l) - mid(rows[-1][-1]) < 0.5 * min(l.height, rows[-1][-1].height):
+            rows[-1].append(l)
+        else:
+            rows.append([l])
+    ordered = [l for row in rows for l in sorted(row, key=lambda l: l.box[0])]
     return " ".join(l.text.strip() for l in ordered if l.text.strip())
 
 

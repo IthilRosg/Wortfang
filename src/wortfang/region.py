@@ -9,7 +9,10 @@ from pathlib import Path
 
 import numpy as np
 
-DEFAULT = (0.17, 0.66, 0.66, 0.30)   # x, y, w, h: the bottom dialogue box of a typical game
+# x, y, w, h: the bottom of the window. Measured on Petit Planet: a speech bubble (name plate at 0.76 of the height,
+# up to five lines, 0.25-0.75 of the width) and centred cut-scene subtitles (0.17-0.83, 0.88-0.96). Starting at 0.75
+# keeps out the quest list, hints and description panels that sit higher up and read as noise.
+DEFAULT = (0.16, 0.75, 0.68, 0.24)
 
 # Boxes measured on the real games (the generic default also catches choice buttons above the box).
 PRESETS = {"xdt.exe": (0.28, 0.82, 0.46, 0.18)}   # Heartopia: speaker pill plus two lines of text
