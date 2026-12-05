@@ -1,0 +1,31 @@
+name: Release
+# Push a tag like v0.3.0 to publish Wortfang-0.3.0-win64.zip. GitHub records the asset's SHA-256
+# ("digest"), which the in-app updater (src/wortfang/update.py) checks before accepting the download.
+# NOTE: until stage 4 (launcher/packaging) the archive holds the sources only.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12
+      - run: uv run pytest -q
+        env:
+          PYTHONIOENCODING: utf-8
+      - name: Package
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/Wortfang
+          cp -r src pyproject.toml THIRD_PARTY.txt dist/Wortfang/
+          cd dist && 7z a "Wortfang-${VERSION}-win64.zip" Wortfang
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Wortfang-*-win64.zip --title "Wortfang ${GITHUB_REF_NAME#v}" --generate-notes
