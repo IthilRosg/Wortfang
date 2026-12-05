@@ -26,6 +26,11 @@ def test_boxes_on_one_row_go_left_to_right_even_when_a_few_pixels_apart():
     assert _join([right, left]) == "Hallo Welt"
 
 
+def test_petit_planet_has_a_region_preset():
+    from wortfang.region import PRESETS
+    assert Region(*PRESETS["petitplanet.exe"]) == Region(*DEFAULT)
+
+
 def test_default_region_covers_bubble_and_subtitles_but_not_the_upper_screen():
     r = Region(*DEFAULT)
     assert r.x <= 0.17 and r.x + r.w >= 0.83          # subtitles are centred and wide

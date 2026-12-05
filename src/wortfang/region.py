@@ -15,7 +15,10 @@ import numpy as np
 DEFAULT = (0.16, 0.75, 0.68, 0.24)
 
 # Boxes measured on the real games (the generic default also catches choice buttons above the box).
-PRESETS = {"xdt.exe": (0.28, 0.82, 0.46, 0.18)}   # Heartopia: speaker pill plus two lines of text
+PRESETS = {
+    "xdt.exe": (0.28, 0.82, 0.46, 0.18),        # Heartopia: speaker pill plus two lines of text
+    "petitplanet.exe": DEFAULT,                 # Petit Planet (process name confirmed with `python -m wortfang windows`)
+}
 
 
 @dataclass(frozen=True)

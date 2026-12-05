@@ -5,7 +5,7 @@ import re
 from difflib import SequenceMatcher
 
 from .quality import assess
-from .textutil import clean, fold
+from .textutil import clean, fold, key
 
 
 def _threshold(n: int) -> float:
@@ -28,7 +28,20 @@ def related(a: str, b: str) -> bool:
     if len(short) >= 6 and long_.startswith(short):  # text is being typed out letter by letter
         return True
     ratio = SequenceMatcher(None, fa, fb, autojunk=False).ratio()
-    return ratio >= _threshold(min(len(fa), len(fb)))
+    return ratio >= _threshold(min(len(fa), len(fb))) and not _word_swapped(a, b)
+
+
+def _word_swapped(a: str, b: str) -> bool:
+    """True if the lines differ by a whole word replaced by another ('...Glenn!' / '...Anna!'): OCR noise garbles
+    a few glyphs of a word, it does not turn it into a different word. Templated game lines would merge otherwise.
+    Compared on the plain words: the OCR-confusion folding turns a trailing '!' into an 'i' glued to the word."""
+    wa, wb = key(a).split(), key(b).split()
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes():
+        if tag == "replace" and i2 - i1 == 1 and j2 - j1 == 1:
+            x, y = wa[i1], wb[j1]
+            if max(len(x), len(y)) >= 4 and SequenceMatcher(None, x, y, autojunk=False).ratio() < 0.5:
+                return True
+    return False
 
 
 def grows(old: str, new: str) -> bool:
@@ -50,11 +63,12 @@ class Stabilizer:
         self.last = ""
         self.count = 0
         self.emitted = ""
+        self.emitted_speaker = ""
 
     def reset(self) -> None:
         self.last, self.count = "", 0
 
-    def feed(self, raw: str) -> str | None:
+    def feed(self, raw: str, speaker: str = "") -> str | None:
         line = clean(raw)
         if not assess(line).ok:
             self.reset()
@@ -66,7 +80,10 @@ class Stabilizer:
             self.last, self.count = line, 1
         if self.count < self.need:
             return None
-        if self.emitted and related(self.emitted, self.last) and not grows(self.emitted, self.last):
+        # The same words said by somebody else are a new line, not a re-read of the one still on screen.
+        other_voice = bool(speaker and self.emitted_speaker and speaker != self.emitted_speaker)
+        if (self.emitted and not other_voice and related(self.emitted, self.last)
+                and not grows(self.emitted, self.last)):
             return None
-        self.emitted = self.last
+        self.emitted, self.emitted_speaker = self.last, speaker
         return self.last

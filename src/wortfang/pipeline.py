@@ -19,7 +19,7 @@ import numpy as np
 from .analyze import analyze
 from .capture import Source
 from .db import Notebook
-from .dedupe import Stabilizer
+from .dedupe import Stabilizer, related
 from .dictionary import Dictionary
 from .enrich import enrich
 from .frames import StillDetector, is_blank, to_gray_small
@@ -91,13 +91,15 @@ class Pipeline:
         self._stale = 0         # consecutive reads dropped because the picture kept changing
         self._idle_warned = False
         self._inflight_ctx: tuple[np.ndarray, bool] | None = None
-        self._retry: tuple[str, str] | None = None   # a line the stabiliser let through but the notebook has not stored yet
+        self._queue: list[tuple[str, str]] = []      # lines let through but not stored yet (a database hiccup keeps them)
+        self._held: tuple[str, str] | None = None    # a settled line the player clicked past while OCR was running
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def pause(self, paused: bool = True) -> None:
         self._paused = paused
         if paused:
             self.still.reset()
+            self._held = None                      # nothing may be stored after the click, not even a held line
         self._set("paused" if paused else "watching")
 
     def toggle_pause(self) -> bool:
@@ -119,7 +121,7 @@ class Pipeline:
     def poll(self) -> Event | None:
         if self._paused:
             return None
-        if self._retry is not None:
+        if self._queue:
             ev = self._store()
             self._set("watching")
             return ev
@@ -215,20 +217,26 @@ class Pipeline:
             return None                            # paused while reading: nothing may be stored after the click
         self._set("watching")
         if reading is None:
+            self._release_held(None)               # the box is gone: the line held back is the last one of the scene
             self._miss()
-            return None
+            return self._store() if self._queue else None
+        text = repair_text(clean(reading.text))
+        q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
             self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
             self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._stale)   # moving scene: look less often
+            if q.ok:                          # ...or the player clicked on: keep this line until we know which
+                self._release_held(text)
+                self._held = (text, reading.speaker)
             log.debug("picture changed during OCR; reading again once it settles")
-            return None
+            return self._store() if self._queue else None
         self._stale = 0
-        text = repair_text(clean(reading.text))
-        q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
         if not q.ok:
             log.debug("rejected a reading: %s (%d letters)", q.reason, q.letters)
+            self._release_held(None)
             self._miss()
-            return None
+            return self._store() if self._queue else None
+        self._release_held(text)
         self._misses = 0
         k = key(text)
         if k == self._last_key and not forced:      # the same text again (HUD hint over a moving scene): look less often
@@ -236,17 +244,29 @@ class Pipeline:
         else:
             self._repeats, self._last_key = 0, k
         self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._repeats)
-        line = text if forced else self._stab.feed(text)
-        if not line:
-            return None
+        line = text if forced else self._stab.feed(text, reading.speaker)
+        if line:
+            self._enqueue(line, reading.speaker)
+        return self._store() if self._queue else None
+
+    def _enqueue(self, line: str, speaker: str) -> None:
         self.status.seen += 1
-        self._retry = (line, reading.speaker)      # kept until the notebook has really accepted it
-        return self._store()
+        self._queue.append((line, speaker))        # kept until the notebook has really accepted it
+
+    def _release_held(self, text: str | None) -> None:
+        """Decide what became of the line held back while OCR ran: the same line typed out further (or read
+        again) supersedes it, anything else (the next line, an empty box) means it was a line of its own."""
+        held, self._held = self._held, None
+        if held is None or (text is not None and related(held[0], text)):
+            return
+        line = self._stab.feed(held[0], held[1])
+        if line:
+            self._enqueue(line, held[1])
 
     def _store(self) -> Event:
-        line, speaker = self._retry
-        ev = self._record(line, speaker)           # a database hiccup raises here and the line stays in _retry
-        self._retry = None
+        line, speaker = self._queue[0]
+        ev = self._record(line, speaker)           # a database hiccup raises here and the line stays queued
+        self._queue.pop(0)
         return ev
 
     def _record(self, line: str, speaker: str) -> Event:
