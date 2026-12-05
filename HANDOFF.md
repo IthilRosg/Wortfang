@@ -37,8 +37,10 @@ Codex сделал версию 0.1 (`Wortfang-Windows-0.1-codex-original.zip` (
 
 ## Состояние репозитория
 Рабочее название — **Wortfang**, репозиторий `IthilRosg/Wortfang`. Пакет `src/wortfang`; этап 1 (БД v3, словарь, перевод,
-обогащение, проверка обновлений через GitHub Releases) готов, 60 тестов. Исследование словаря и модели — `docs/RESEARCH-1.4-1.5.md`.
-Далее по плану: этап 2 (захват окна + OCR).
+обогащение, проверка обновлений через GitHub Releases) и этап 2 (захват WGC, OCR, конвейер, горячие клавиши, CLI) готовы, 85 тестов.
+Исследование словаря и модели — `docs/RESEARCH-1.4-1.5.md`; журнал сборки — в конце `docs/Wortfang-PLAN.md`.
+Запуск: `uv run python -m wortfang windows` (список окон), `uv run python -m wortfang run --window Heartopia [--no-translate] [--seconds N]`.
+Проверка без игры: `uv run python tools/e2e_fake.py --phase 25`. Далее по плану: этап 3 (интерфейс).
 - `fixtures/heartopia_dialog_crop.png` — кроп диалога.
   Эталонный текст кропа: «Ach, egal! Während ich Obst pflücke, düse ich einfach in der Gegend herum und halte Ausschau,
   was da so wild los ist! Ähm, nein, ich meine, ich beseitige alle Gefahren!» (говорящий Elsasani).
@@ -49,9 +51,8 @@ Codex сделал версию 0.1 (`Wortfang-Windows-0.1-codex-original.zip` (
 - Не вошло в архив: `.venv/` (пересоздать `uv sync --python 3.12`), `spikes/out/`.
 
 ## Что сейчас в процессе
-Владельцу предложено поставить Heartopia (Steam appid **4025700**, бесплатная, `steam://install/4025700`, лучше на `D:\SteamLibrary`)
-и проверить захват в самой игре. На момент передачи установка **не подтверждена** (ждали нажатия «Установить»).
-Если игры на новом ПК нет — поставить и дойти до любого диалога.
+Heartopia у владельца установлена и запущена для тестов (окно `Heartopia`, exe `xdt.exe`), но во время проверки была **свёрнута**:
+кадров из свёрнутого окна нет. Для проверки на реальной игре её нужно развернуть (можно оставить под другими окнами) и открыть диалог.
 
 ## Что проверить в реальной игре (главный пробел)
 1. Отдаёт ли WGC кадр в режимах: оконный / без рамки / эксклюзивный полный экран (в последнем возможен чёрный кадр).

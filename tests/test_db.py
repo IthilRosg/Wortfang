@@ -111,3 +111,16 @@ def test_wal_and_foreign_keys(tmp_path):
     assert nb.db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert nb.db.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
     nb.close()
+
+
+def test_half_typed_line_and_its_full_text_are_one_dialog():
+    full = "Ach, egal! Während ich Obst pflücke, düse ich einfach in der Gegend herum."
+    part = "Ach, egal! Während ich Obst pflücke, düse ich ein"
+    nb = Notebook(":memory:")
+    a, new_a = nb.add_dialog("Heartopia", part, "", [])
+    b, new_b = nb.add_dialog("Heartopia", full, "Ах, ладно!", [])
+    assert (a, new_a, new_b) == (b, True, False)
+    assert nb.db.execute("SELECT de, ru, times_seen FROM dialogs").fetchall() == [(full, "Ах, ладно!", 2)]
+    c, new_c = nb.add_dialog("Heartopia", part, "", [])           # the partial seen again later: still one row
+    assert (c, new_c) == (a, False)
+    assert nb.db.execute("SELECT de FROM dialogs").fetchall() == [(full,)]

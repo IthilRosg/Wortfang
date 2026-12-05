@@ -1,0 +1,221 @@
+"""Capture -> settle -> OCR -> filter -> dedupe -> translate -> notebook (plan 2.3 / 2.5, bugs B1, B7).
+
+`Pipeline.poll()` does one step and never blocks for long; `run()` calls it in a loop and survives
+any exception (logged, retried with a growing pause), so a failure can no longer silently end the
+capture. Dialogue text is never written to the log, only its length.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .analyze import analyze
+from .capture import Source
+from .db import Notebook
+from .dedupe import Stabilizer
+from .dictionary import Dictionary
+from .enrich import enrich
+from .frames import StillDetector, is_blank, to_gray_small
+from .ocr import Engine, read_dialog
+from .quality import assess
+from .region import Region
+from .textutil import clean, repair_text
+from .translate import Translator
+
+log = logging.getLogger(__name__)
+
+BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
+
+
+@dataclass
+class Status:
+    state: str = "starting"      # starting | waiting | watching | reading | blank | paused | closed | error
+    message: str = ""
+    recorded: int = 0            # new dialogue lines stored this session
+    seen: int = 0                # lines that went through OCR and passed the filters
+    errors: int = 0
+    last_dialog_at: float | None = None
+
+
+@dataclass(frozen=True)
+class Event:
+    dialog_id: int
+    is_new: bool
+    speaker: str
+    de: str
+    ru: str
+    words: tuple[str, ...]
+
+
+@dataclass
+class Pipeline:
+    source: Source
+    engine: Engine
+    notebook: Notebook
+    game: str
+    region: Region = field(default_factory=Region)
+    dictionary: Dictionary | None = None
+    translator: Translator | None = None
+    names: frozenset[str] = frozenset()
+    client: Callable[[int, int], tuple[int, int, int, int]] | None = None   # frame size -> client box
+    still: StillDetector = field(default_factory=StillDetector)
+    clock: Callable[[], float] = time.monotonic
+    ocr_timeout: float = 8.0
+    idle_warn: float = 300.0
+    min_confidence: float = 0.6
+    on_event: Callable[[Event], None] | None = None
+    on_status: Callable[[Status], None] | None = None
+
+    def __post_init__(self) -> None:
+        self.status = Status()
+        self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
+        self._inflight: Future | None = None
+        self._blank = 0
+        self._paused = False
+        self._force = False
+        self._started = self.clock()
+        self._idle_warned = False
+
+    # --- controls (hotkeys / UI) --------------------------------------------
+    def pause(self, paused: bool = True) -> None:
+        self._paused = paused
+        if paused:
+            self.still.reset()
+        self._set("paused" if paused else "watching")
+
+    def toggle_pause(self) -> bool:
+        self.pause(not self._paused)
+        return self._paused
+
+    def record_now(self) -> None:
+        """'Record this line now': read the current picture without waiting for it to settle."""
+        self._force = True
+
+    # --- status -----------------------------------------------------------
+    def _set(self, state: str, message: str = "") -> None:
+        if (state, message) != (self.status.state, self.status.message):
+            self.status.state, self.status.message = state, message
+            if self.on_status:
+                self.on_status(self.status)
+
+    # --- one step -----------------------------------------------------------
+    def poll(self) -> Event | None:
+        if self._paused:
+            return None
+        if self.source.closed:
+            self._set("closed", "Окно игры закрыто или недоступно для захвата")
+            return None
+        if getattr(self.source, "minimized", False):
+            self._set("waiting", "Окно игры свёрнуто. Разверните его: из свёрнутого окна кадры не приходят")
+            return None
+        snap = self.source.latest()
+        if snap is None:
+            self._set("waiting", "Жду первый кадр из окна игры")
+            return None
+        now = self.clock()
+        img = self._client_view(snap.image)
+        if is_blank(img):
+            self._blank += 1
+            if self._blank >= BLANK_AFTER:
+                self._set("blank", "Кадр чёрный или однотонный. Возможно, игра в полноэкранном режиме: "
+                                   "переключите её на оконный или «без рамки»")
+                self.still.reset()
+            return None
+        self._blank = 0
+        crop = self.region.crop(img)
+        thumb = to_gray_small(crop)
+        forced, self._force = self._force, False
+        if forced:
+            self.still.force_pending(now)
+        if not self.still.update(thumb, now):
+            self._set("watching", "")
+            self._watchdog(now)
+            return None
+        return self._read(crop, now, forced)
+
+    def _client_view(self, img: np.ndarray) -> np.ndarray:
+        if self.client is None:
+            return img
+        x0, y0, x1, y1 = self.client(img.shape[1], img.shape[0])
+        return img[y0:y1, x0:x1]
+
+    def _watchdog(self, now: float) -> None:
+        since = self.status.last_dialog_at if self.status.last_dialog_at is not None else self._started
+        if not self._idle_warned and now - since >= self.idle_warn:
+            self._idle_warned = True
+            log.warning("no dialogue lines for %.0f s while capture is running", now - since)
+            self._set("watching", f"Уже {int((now - since) // 60)} мин без новых реплик. "
+                                  "Проверьте, что выбрана область диалога")
+
+    def _read(self, crop: np.ndarray, now: float, forced: bool) -> Event | None:
+        if self._inflight is not None and not self._inflight.done():
+            self.still.force_pending(now)          # previous OCR still running: try again next poll
+            return None
+        self._set("reading")
+        self._inflight = self._pool.submit(read_dialog, self.engine, crop)
+        try:
+            reading = self._inflight.result(timeout=self.ocr_timeout)
+        except FutureTimeout:
+            log.warning("OCR took longer than %.1f s; skipped this frame", self.ocr_timeout)
+            self.still.force_pending(now)
+            self._set("watching", "Распознавание замедлилось, повторю")
+            return None
+        self._set("watching")
+        if reading is None:
+            return None
+        text = repair_text(clean(reading.text))
+        q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
+        if not q.ok:
+            log.debug("rejected a reading: %s (%d letters)", q.reason, q.letters)
+            return None
+        line = text if forced else self._stab.feed(text)
+        if not line:
+            return None
+        self.status.seen += 1
+        return self._record(line, reading.speaker)
+
+    def _record(self, line: str, speaker: str) -> Event:
+        known = self.notebook.known_lemmas()
+        res = analyze(line, speaker=speaker or None, known=known, names=self.names)
+        entries = [enrich(c, self.dictionary, self.translator) for c in res.candidates]
+        ru = ""
+        if self.translator is not None:
+            try:
+                ru = self.translator.translate(line)
+            except Exception:
+                log.exception("translation failed; storing the line without it")
+        did, is_new = self.notebook.add_dialog(
+            self.game, line, ru, [(e.candidate, e.ru, e.gender, e.auto, e.gender_guess) for e in entries], speaker)
+        if is_new:
+            self.status.recorded += 1
+        self.status.last_dialog_at = self.clock()
+        self._idle_warned = False
+        log.info("dialogue %s (%d chars, %d words, new=%s)", did, len(line), len(entries), is_new)
+        ev = Event(did, is_new, speaker, line, ru, tuple(e.candidate.display for e in entries))
+        if self.on_event:
+            self.on_event(ev)
+        return ev
+
+    # --- loop ---------------------------------------------------------------
+    def run(self, stop: threading.Event, interval: float = 0.25) -> None:
+        pause = 0.0
+        while not stop.is_set():
+            try:
+                self.poll()
+                pause = 0.0
+                stop.wait(interval)
+            except Exception:
+                self.status.errors += 1
+                pause = min(30.0, max(1.0, pause * 2))
+                log.exception("capture step failed (#%d); retrying in %.0f s", self.status.errors, pause)
+                self._set("error", "Сбой, пробую снова")
+                stop.wait(pause)
+        self._pool.shutdown(wait=False, cancel_futures=True)

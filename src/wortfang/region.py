@@ -1,0 +1,69 @@
+"""Dialogue area as fractions of the window's client area, remembered per game (plan 2.2)."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+
+DEFAULT = (0.17, 0.66, 0.66, 0.30)   # x, y, w, h: the bottom dialogue box of a typical game
+
+
+@dataclass(frozen=True)
+class Region:
+    x: float = DEFAULT[0]
+    y: float = DEFAULT[1]
+    w: float = DEFAULT[2]
+    h: float = DEFAULT[3]
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.x < 1 and 0 <= self.y < 1 and 0 < self.w <= 1 and 0 < self.h <= 1
+                and self.x + self.w <= 1.0001 and self.y + self.h <= 1.0001):
+            raise ValueError(f"region outside the window: {self}")
+
+    def pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
+        x0, y0 = int(round(self.x * width)), int(round(self.y * height))
+        x1, y1 = int(round((self.x + self.w) * width)), int(round((self.y + self.h) * height))
+        return x0, y0, max(x0 + 1, min(x1, width)), max(y0 + 1, min(y1, height))
+
+    def crop(self, img: np.ndarray) -> np.ndarray:
+        x0, y0, x1, y1 = self.pixels(img.shape[1], img.shape[0])
+        return img[y0:y1, x0:x1]
+
+    @classmethod
+    def from_pixels(cls, box: tuple[int, int, int, int], width: int, height: int) -> "Region":
+        x0, y0, x1, y1 = box
+        return cls(x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height)
+
+
+class Profiles:
+    """JSON file: game key (exe name or window title) -> region. Writes are atomic."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+
+    def _load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def get(self, key: str) -> Region | None:
+        raw = self._load().get(key.casefold())
+        try:
+            return Region(**raw["region"]) if raw else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def save(self, key: str, region: Region) -> None:
+        data = self._load()
+        data[key.casefold()] = {"region": asdict(region)}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)

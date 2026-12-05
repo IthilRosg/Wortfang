@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 
-from .dedupe import related
+from .dedupe import grows, related
 from .textutil import key
 
 SCHEMA_VERSION = 3
@@ -133,12 +133,27 @@ class Notebook:
         if row:
             return row[0]
         span = max(6, len(norm) // 4)
+        # Similar length, or one text is the start of the other (a line caught half-typed).
         for did, old in self.db.execute(
-                "SELECT id, de FROM dialogs WHERE game_id=? AND ABS(length(norm)-?)<=? ORDER BY id DESC LIMIT 300",
-                (gid, len(norm), span)):
+                "SELECT id, de FROM dialogs WHERE game_id=? AND (ABS(length(norm)-?)<=? "
+                "OR (length(norm)>=15 AND ? LIKE norm || '%') OR (?>=15 AND norm LIKE ? || '%')) "
+                "ORDER BY id DESC LIMIT 300",
+                (gid, len(norm), span, norm, len(norm), norm)):
             if related(old, de):
                 return did
         return None
+
+    def _complete(self, did: int, de: str, ru: str, speaker: str) -> None:
+        """A line first caught half-typed is replaced by its full text when that is seen later."""
+        old, = self.db.execute("SELECT de FROM dialogs WHERE id=?", (did,)).fetchone()
+        if not grows(old, de):
+            return
+        gid = self.db.execute("SELECT game_id FROM dialogs WHERE id=?", (did,)).fetchone()[0]
+        if self.db.execute("SELECT 1 FROM dialogs WHERE game_id=? AND norm=? AND id<>?", (gid, key(de), did)).fetchone():
+            return
+        self.db.execute("UPDATE dialogs SET norm=?, de=?, ru=CASE WHEN ?<>'' THEN ? ELSE ru END, "
+                        "speaker=CASE WHEN speaker='' THEN ? ELSE speaker END WHERE id=?",
+                        (key(de), de, ru, ru, speaker, did))
 
     def add_dialog(self, game: str, de: str, ru: str, entries: Iterable[tuple], speaker: str = "") -> tuple[int, bool]:
         """Store a dialogue line and its vocabulary.
@@ -157,6 +172,7 @@ class Notebook:
                     (self.game_id(game), key(de), de, ru, speaker, ts, ts)).lastrowid
             else:
                 self.db.execute("UPDATE dialogs SET times_seen=times_seen+1, last_seen=? WHERE id=?", (ts, did))
+                self._complete(did, de, ru, speaker)
             for cand, cand_ru, *extra in entries:
                 gender, auto, guess = (extra + ["", False, False])[:3]
                 self.db.execute(

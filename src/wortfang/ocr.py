@@ -1,0 +1,129 @@
+"""OCR engine abstraction, scale ladder and speaker split (plan 2.4, bug B11).
+
+RapidOCR (ONNX, German recogniser) is the engine. It is sensitive to scale: the same crop can read
+perfectly at 1x and as garbage at 2x. So a reading below the confidence bar is retried on a short
+ladder of scales and the best result wins.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+from PIL import Image
+
+from .quality import assess
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Line:
+    text: str
+    conf: float
+    box: tuple[float, float, float, float]   # x0, y0, x1, y1 in the image that was read
+
+    @property
+    def height(self) -> float:
+        return self.box[3] - self.box[1]
+
+
+class Engine(Protocol):
+    def read(self, img: np.ndarray) -> list[Line]: ...
+
+
+class RapidEngine:
+    """RapidOCR with the German recogniser; loaded on first use, one instance per process."""
+
+    def __init__(self, lang: str = "de"):
+        self.lang = lang
+        self._ocr = None
+        self._lock = threading.Lock()
+
+    def read(self, img: np.ndarray) -> list[Line]:
+        with self._lock:
+            if self._ocr is None:
+                from rapidocr import RapidOCR
+                self._ocr = RapidOCR(params={"Rec.lang_type": self.lang})
+            res = self._ocr(img)
+        if res is None or res.txts is None:
+            return []
+        out = []
+        for txt, score, box in zip(res.txts, res.scores, res.boxes):
+            pts = np.asarray(box, dtype=float)
+            out.append(Line(str(txt), float(score), (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())))
+        return out
+
+
+@dataclass(frozen=True)
+class Reading:
+    speaker: str
+    text: str
+    conf: float          # length-weighted mean confidence of the body lines
+    scale: float = 1.0
+
+
+_TERMINAL = re.compile(r"[.!?…,;:]$")
+
+
+def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
+    """The name plate is a short, punctuation-free line above the text and narrower than it."""
+    if len(lines) < 2:
+        return "", lines
+    ordered = sorted(lines, key=lambda l: (l.box[1], l.box[0]))
+    first, rest = ordered[0], ordered[1:]
+    body_w = max(l.box[2] for l in rest) - min(l.box[0] for l in rest)
+    words = first.text.split()
+    if (len(words) <= 3 and len(first.text) <= 24 and not _TERMINAL.search(first.text.strip())
+            and first.box[3] <= rest[0].box[1] + first.height * 0.5
+            and (first.box[2] - first.box[0]) < 0.5 * max(body_w, 1)):
+        return first.text.strip(), rest
+    return "", ordered
+
+
+def _join(lines: list[Line]) -> str:
+    # Reading order: by text row (boxes on one row can differ by a few pixels), then left to right.
+    ordered = sorted(lines, key=lambda l: (round(l.box[1] / max(l.height, 1) / 0.7), l.box[0]))
+    return " ".join(l.text.strip() for l in ordered if l.text.strip())
+
+
+def _score(lines: list[Line]) -> float:
+    if not lines:
+        return 0.0
+    weight = sum(len(l.text) for l in lines) or 1
+    conf = sum(l.conf * len(l.text) for l in lines) / weight
+    known = assess(_join(lines)).known_ratio
+    return conf * (0.5 + 0.5 * known)
+
+
+def _resize(img: np.ndarray, scale: float) -> np.ndarray:
+    if scale == 1.0:
+        return img
+    im = Image.fromarray(img)
+    return np.asarray(im.resize((max(8, int(im.width * scale)), max(8, int(im.height * scale))),
+                                Image.Resampling.LANCZOS))
+
+
+def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
+                scales: tuple[float, ...] = (1.0, 1.5, 0.75, 2.0)) -> Reading | None:
+    """Read the dialogue crop; None if nothing legible was found."""
+    best: tuple[float, list[Line], float] | None = None
+    for scale in scales:
+        lines = engine.read(_resize(img, scale))
+        score = _score(lines)
+        if best is None or score > best[0]:
+            best = (score, lines, scale)
+        if lines and min(l.conf for l in lines) >= good and score >= good * 0.9:
+            break
+    if best is None or not best[1]:
+        return None
+    _, lines, scale = best
+    speaker, body = split_speaker(lines)
+    text = _join(body)
+    if not text:
+        return None
+    weight = sum(len(l.text) for l in body) or 1
+    return Reading(speaker, text, sum(l.conf * len(l.text) for l in body) / weight, scale)
