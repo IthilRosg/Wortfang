@@ -35,6 +35,8 @@ log = logging.getLogger(__name__)
 PLAYER = "Игрок"        # speaker label of the answer buttons offered to the player
 MAX_STALE = 5           # re-reads allowed when the picture changed during OCR (then take what we have)
 HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
+RECHECK_DELAY = 1.5     # a line that ends mid-sentence is read once more after this long (the typing may have paused)
+SENTENCE_END = ".!?…\"“”»«)"
 MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
@@ -106,6 +108,7 @@ class Pipeline:
         self._queue: list[tuple[str, str]] = []      # lines let through but not stored yet (a database hiccup keeps them)
         self._held: tuple[str, str] | None = None    # a settled line the player clicked past while OCR was running
         self._held_at = 0.0
+        self._rechecked = ""    # key of the unfinished line already read a second time
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def _answer_event(self, ev: Event) -> None:
@@ -279,6 +282,14 @@ class Pipeline:
             log.debug("rejected a reading: %s (%d letters)", q.reason, q.letters)
             self._release_held(None)
             self._miss()
+            return self._store() if self._queue else None
+        if not (forced or self.choices) and text[-1] not in SENTENCE_END and key(text) != self._rechecked:
+            # the sentence stops mid-word: the game may have paused while typing, and a few more letters
+            # change too few pixels to wake the detector. Hold the line and look once more.
+            self._rechecked = key(text)
+            self._release_held(text)
+            self._held, self._held_at = (text, speaker), now
+            self.still.force_pending(now + RECHECK_DELAY)
             return self._store() if self._queue else None
         self._release_held(text)
         self._misses = 0
