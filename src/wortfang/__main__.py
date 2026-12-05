@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import __version__, paths
-from .region import DEFAULT, Profiles, Region
+from .region import DEFAULT, PRESETS, Profiles, Region
 
 HOTKEYS = {"ctrl+alt+f9": "pause", "ctrl+alt+f10": "now"}
 
@@ -67,7 +67,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     profiles = Profiles(paths.profiles_path())
     if args.region and args.save_region:
         profiles.save(key, args.region)
-    region = args.region or profiles.get(key) or Region()
+    preset = PRESETS.get(key.casefold())
+    region = args.region or profiles.get(key) or (Region(*preset) if preset else Region())
 
     dictionary = Dictionary(paths.dictionary_path()) if paths.dictionary_path().exists() else None
     translator = None

@@ -333,3 +333,68 @@ def test_logging_rotates_and_writes_to_the_log_dir(tmp_path):
     finally:
         root.removeHandler(h)
         h.close()
+
+
+# --- real-game findings (typing during OCR, moving scene without dialogue) -------------
+def test_empty_area_is_not_retried_at_other_scales():
+    eng = type("E", (), {"calls": 0, "read": lambda s, i: setattr(s, "calls", s.calls + 1) or []})()
+    assert read_dialog(eng, noise(1)) is None and eng.calls == 1
+
+
+def test_line_typed_during_ocr_is_read_again_once_it_settles():
+    p = make()
+    typing = [noise(7)]
+
+    class Typing(Eng):
+        def read(self, img):
+            out = super().read(img)
+            if self.calls == 1:
+                p.source.image = typing[0]           # the game typed more while OCR was running
+            return out
+
+    p.engine = Typing()
+    step(p, 0)
+    assert step(p) is None and p.status.recorded == 0      # stale reading dropped
+    assert step(p, 0) is None
+    ev = step(p)                                            # picture changed, settles, read again
+    assert ev and p.status.recorded == 1 and p.engine.calls == 2
+
+
+def test_stale_rereads_are_bounded_on_a_never_settling_picture():
+    p = make()
+    n = [10]
+
+    class Moving(Eng):
+        def read(self, img):
+            out = super().read(img)
+            n[0] += 1
+            p.source.image = noise(n[0])
+            return out
+
+    p.engine = Moving()
+    got = None
+    for _ in range(40):
+        got = step(p, 1.0) or got
+    assert got is not None and p.status.recorded >= 1
+
+
+def test_empty_readings_back_off_the_settle_wait():
+    p = make(eng=Eng(body="", speaker=""))
+    base = p.still.max_wait
+    p.engine.read = lambda img: []
+    seen = []
+    for i in range(60):
+        p.source.image = noise(100 + i)
+        step(p, 1.0)
+        seen.append(p.still.max_wait)
+    assert max(seen) > base and max(seen) <= 60.0
+    p.engine.read = Eng().read                              # a dialogue appears: back to normal
+    p.source.image = noise(999)
+    for _ in range(80):
+        step(p, 1.0)
+    assert p.status.recorded == 1 and p.still.max_wait == base
+
+
+def test_heartopia_has_a_region_preset():
+    from wortfang.region import PRESETS
+    assert Region(*PRESETS["xdt.exe"]).h < 0.3

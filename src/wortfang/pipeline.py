@@ -31,6 +31,8 @@ from .translate import Translator
 
 log = logging.getLogger(__name__)
 
+MAX_STALE = 2            # re-reads allowed when the picture changed during OCR (then take what we have)
+MAX_WAIT_IDLE = 60.0     # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
 
@@ -82,6 +84,9 @@ class Pipeline:
         self._paused = False
         self._force = False
         self._started = self.clock()
+        self._base_wait = self.still.max_wait
+        self._misses = 0        # consecutive reads that found no dialogue
+        self._stale = 0         # consecutive reads dropped because the picture kept changing
         self._idle_warned = False
 
     # --- controls (hotkeys / UI) --------------------------------------------
@@ -139,7 +144,19 @@ class Pipeline:
             self._set("watching", "")
             self._watchdog(now)
             return None
-        return self._read(crop, now, forced)
+        return self._read(crop, thumb, now, forced)
+
+    def _miss(self) -> None:
+        """No dialogue on screen: look less and less often, a moving scene must not keep the OCR busy."""
+        self._misses += 1
+        self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._misses)
+
+    def _changed_since(self, thumb: np.ndarray) -> bool:
+        snap = self.source.latest()
+        if snap is None:
+            return False
+        now_thumb = to_gray_small(self.region.crop(self._client_view(snap.image)))
+        return int((np.abs(now_thumb - thumb) > self.still.pixel_delta).sum()) >= self.still.min_changed
 
     def _client_view(self, img: np.ndarray) -> np.ndarray:
         if self.client is None:
@@ -155,7 +172,7 @@ class Pipeline:
             self._set("watching", f"Уже {int((now - since) // 60)} мин без новых реплик. "
                                   "Проверьте, что выбрана область диалога")
 
-    def _read(self, crop: np.ndarray, now: float, forced: bool) -> Event | None:
+    def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool) -> Event | None:
         if self._inflight is not None and not self._inflight.done():
             self.still.force_pending(now)          # previous OCR still running: try again next poll
             return None
@@ -170,12 +187,20 @@ class Pipeline:
             return None
         self._set("watching")
         if reading is None:
+            self._miss()
             return None
+        if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
+            self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
+            log.debug("picture changed during OCR; reading again once it settles")
+            return None
+        self._stale = 0
         text = repair_text(clean(reading.text))
         q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
         if not q.ok:
             log.debug("rejected a reading: %s (%d letters)", q.reason, q.letters)
+            self._miss()
             return None
+        self._misses, self.still.max_wait = 0, self._base_wait
         line = text if forced else self._stab.feed(text)
         if not line:
             return None

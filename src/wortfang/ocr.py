@@ -113,6 +113,8 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
     best: tuple[float, list[Line], float] | None = None
     for scale in scales:
         lines = engine.read(_resize(img, scale))
+        if not lines and scale == scales[0]:
+            return None                       # nothing detected at the natural size: an empty area, do not retry
         score = _score(lines)
         if best is None or score > best[0]:
             best = (score, lines, scale)

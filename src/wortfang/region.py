@@ -11,6 +11,9 @@ import numpy as np
 
 DEFAULT = (0.17, 0.66, 0.66, 0.30)   # x, y, w, h: the bottom dialogue box of a typical game
 
+# Boxes measured on the real games (the generic default also catches choice buttons above the box).
+PRESETS = {"xdt.exe": (0.28, 0.82, 0.46, 0.18)}   # Heartopia: speaker pill plus two lines of text
+
 
 @dataclass(frozen=True)
 class Region:
