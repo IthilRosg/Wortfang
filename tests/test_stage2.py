@@ -398,3 +398,12 @@ def test_empty_readings_back_off_the_settle_wait():
 def test_heartopia_has_a_region_preset():
     from wortfang.region import PRESETS
     assert Region(*PRESETS["xdt.exe"]).h < 0.3
+
+
+def test_repeated_text_over_a_moving_scene_backs_off():
+    p = make()
+    base = p.still.max_wait
+    for i in range(80):
+        p.source.image = noise(500 + i)             # scene keeps moving, the HUD text never changes
+        step(p, 1.0)
+    assert p.still.max_wait > base and p.engine.calls < 25 and p.status.recorded == 1

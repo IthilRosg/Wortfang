@@ -44,3 +44,10 @@ def test_low_confidence_rejected():
 
 def test_short_real_line_accepted():
     assert is_dialog("Wo bist du gewesen?")
+
+
+def test_glued_words_are_split_only_when_both_halves_are_words():
+    from wortfang.textutil import repair_text
+    assert repair_text("Probleme in derStadt hast") == "Probleme in der Stadt hast"
+    for keep in ("McDonald", "iPhone", "YouTube", "Wortfang", "Heartopia"):
+        assert repair_text(keep) == keep

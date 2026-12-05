@@ -26,12 +26,12 @@ from .frames import StillDetector, is_blank, to_gray_small
 from .ocr import Engine, read_dialog
 from .quality import assess
 from .region import Region
-from .textutil import clean, repair_text
+from .textutil import clean, key, repair_text
 from .translate import Translator
 
 log = logging.getLogger(__name__)
 
-MAX_STALE = 2            # re-reads allowed when the picture changed during OCR (then take what we have)
+MAX_STALE = 5            # re-reads allowed when the picture changed during OCR (then take what we have)
 MAX_WAIT_IDLE = 60.0     # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
@@ -85,6 +85,8 @@ class Pipeline:
         self._force = False
         self._started = self.clock()
         self._base_wait = self.still.max_wait
+        self._repeats = 0       # consecutive readings of the same text
+        self._last_key = ""
         self._misses = 0        # consecutive reads that found no dialogue
         self._stale = 0         # consecutive reads dropped because the picture kept changing
         self._idle_warned = False
@@ -191,6 +193,7 @@ class Pipeline:
             return None
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
             self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
+            self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._stale)   # moving scene: look less often
             log.debug("picture changed during OCR; reading again once it settles")
             return None
         self._stale = 0
@@ -200,7 +203,13 @@ class Pipeline:
             log.debug("rejected a reading: %s (%d letters)", q.reason, q.letters)
             self._miss()
             return None
-        self._misses, self.still.max_wait = 0, self._base_wait
+        self._misses = 0
+        k = key(text)
+        if k == self._last_key and not forced:      # the same text again (HUD hint over a moving scene): look less often
+            self._repeats += 1
+        else:
+            self._repeats, self._last_key = 0, k
+        self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._repeats)
         line = text if forced else self._stab.feed(text)
         if not line:
             return None

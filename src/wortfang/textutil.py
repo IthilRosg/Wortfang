@@ -82,6 +82,18 @@ def repair_word(word: str) -> str:
     return best
 
 
+def split_glued(word: str) -> str:
+    """'derStadt' -> 'der Stadt': OCR lost the space before a capital. Only when the whole token is not a
+    word and both halves are ('McDonald', 'iPhone', 'YouTube' stay untouched)."""
+    if len(word) < 5 or is_known(word):
+        return word
+    for i in range(2, len(word) - 2):
+        left, right = word[:i], word[i:]
+        if left.islower() and right[0].isupper() and is_known(left) and is_known(right):
+            return f"{left} {right}"
+    return word
+
+
 def repair_text(text: str) -> str:
-    """Apply `repair_word` to each token, keeping everything else intact."""
-    return TOKEN.sub(lambda m: repair_word(m.group(0)), text)
+    """Apply `repair_word` and `split_glued` to each token, keeping everything else intact."""
+    return TOKEN.sub(lambda m: split_glued(repair_word(m.group(0))), text)
