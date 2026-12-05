@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from . import __version__
 
@@ -61,13 +61,18 @@ class Release:
 def _http_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": f"Wortfang/{__version__}",
                                                "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with _guarded(req, 10) as resp:
         return json.load(resp)
 
 
 def _http_open(url: str):
     req = urllib.request.Request(url, headers={"User-Agent": f"Wortfang/{__version__}"})
-    return urllib.request.urlopen(req, timeout=30)
+    return _guarded(req, 30)
+
+
+def _guarded(req: urllib.request.Request, timeout: float):
+    from .models import guarded_open
+    return guarded_open(req, ALLOWED_HOSTS, timeout, UpdateError)
 
 
 def _check_url(url: str) -> str:
@@ -134,7 +139,8 @@ def check(current: str = __version__, *, repo: str = REPO,
     asset = next((a for a in assets if ASSET_RE.match(a.get("name", ""))), None)
     if asset is None:
         raise UpdateError(f"release {tag} has no Windows archive")
-    return Release(tag.lstrip("v"), tag, data.get("html_url", ""), asset["name"],
+    page = f"https://github.com/{repo}/releases/tag/{quote(tag)}"      # built here, not taken from the response
+    return Release(tag.lstrip("v"), tag, page, asset["name"],
                    _check_url(asset["browser_download_url"]), _sha_from(asset, assets, get_text),
                    data.get("body") or "")
 

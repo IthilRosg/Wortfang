@@ -17,7 +17,8 @@ def test_cp1251_console_does_not_crash_on_umlauts():
 
 def test_peak_memory_is_reported_on_windows():
     peak = _peak_memory_mb()
-    assert peak is None or 10 < peak < 100_000
+    import sys
+    assert (peak is not None or sys.platform != "win32") and (peak is None or 10 < peak < 100_000)
 
 
 # --- findings of the independent audit -----------------------------------------------------------------

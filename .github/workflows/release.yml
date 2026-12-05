@@ -58,4 +58,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/Wortfang-*-win64.zip files/Wortfang-*-setup.exe --repo "$GITHUB_REPOSITORY" --title "Wortfang ${GITHUB_REF_NAME#v}" --generate-notes
+        shell: bash
+        run: |
+          # a tag with a suffix (v0.3.0-rc1) is a pre-release and must not become "latest" for the in-app updater
+          FLAGS=""
+          case "$GITHUB_REF_NAME" in *-*) FLAGS="--prerelease --latest=false" ;; esac
+          gh release create "$GITHUB_REF_NAME" files/Wortfang-*-win64.zip files/Wortfang-*-setup.exe --repo "$GITHUB_REPOSITORY" --title "Wortfang ${GITHUB_REF_NAME#v}" --generate-notes $FLAGS

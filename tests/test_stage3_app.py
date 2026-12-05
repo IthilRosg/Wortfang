@@ -61,6 +61,8 @@ def test_diagnostics_zip_has_counts_but_no_text(tmp_path, nb):
 
 # --- review session ---------------------------------------------------------------
 def test_review_session_flow(nb):
+    clock = Clock()
+    nb.now = clock
     s = Session(nb, new_limit=2)
     assert s.total == 2 and s.current is not None
     assert set(s.intervals()) == set(srs.GRADES.values())
@@ -68,9 +70,47 @@ def test_review_session_flow(nb):
     s.answer(srs.AGAIN)                       # forgotten: comes back, not counted as done
     assert s.remaining == 2 and s.done == 0 and s.current.lemma != first
     s.answer(srs.GOOD)
-    assert s.done == 1 and s.current.lemma == first
+    assert s.done == 1 and s.current is None  # the forgotten card waits its 10 minutes, it is not shown at once
+    clock.advance(minutes=11)
+    assert s.current.lemma == first
     s.know()
     assert s.done == 2 and s.current is None and nb.stats()["known"] == 1
+
+
+class Clock:
+    def __init__(self, start="2026-12-05T12:00:00+03:00"):
+        self.t = datetime.fromisoformat(start)
+
+    def __call__(self):
+        return self.t.isoformat(timespec="seconds")
+
+    def advance(self, **kw):
+        self.t += timedelta(**kw)
+
+
+def test_again_with_a_single_card_does_not_return_at_once(nb):
+    """Audit 12: 'Снова — 10 мин' used to put the only card straight back on the screen."""
+    clock = Clock()
+    nb.now = clock
+    s = Session(nb, new_limit=1)
+    s.answer(srs.AGAIN)
+    assert s.current is None and s.done == 0
+    clock.advance(minutes=9)
+    assert s.current is None
+    clock.advance(minutes=2)
+    assert s.current is not None
+
+
+def test_card_deleted_or_known_during_the_session_drops_out(nb):
+    """Audit 13: a word removed in the dictionary stayed in the running review and was counted as answered."""
+    s = Session(nb, new_limit=3)
+    gone, known, last = (e.lemma for e in s.queue)
+    nb.delete_lemma(gone)
+    assert s.current.lemma != gone and s.remaining == 2
+    nb.mark_known(s.current.lemma)
+    assert s.remaining == 1
+    s.answer(srs.GOOD)
+    assert s.done == 1 and s.current is None and nb.stats()["lemmas"] == 2
 
 
 def test_review_refresh_after_edit(nb):

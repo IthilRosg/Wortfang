@@ -93,6 +93,7 @@ class Capture:
         self._pipe: Pipeline | None = None
         self._source: capture.WindowCapture | None = None
         self._hwnd = 0
+        self._window: capture.Window | None = None
         self.hotkeys_busy: list[str] = []
 
     @property
@@ -111,6 +112,7 @@ class Capture:
             return
         self._stop = threading.Event()
         self._hwnd = window.hwnd
+        self._window = window
         self._thread = threading.Thread(target=self._run, args=(window, region, game), name="capture", daemon=True)
         self._thread.start()
 
@@ -130,8 +132,18 @@ class Capture:
         if self._pipe:
             self._pipe.record_now()
 
-    def set_region(self, region: Region) -> None:
-        if self._pipe:
+    @property
+    def window(self) -> capture.Window | None:
+        """The window being captured right now (None when idle)."""
+        return self._window if self.running else None
+
+    def picker_target(self, selected: capture.Window | None) -> capture.Window | None:
+        """The window whose picture and profile the region picker must use: the captured one while capturing."""
+        return self.window or selected
+
+    def set_region(self, region: Region, hwnd: int | None = None) -> None:
+        """Apply a new region to the running capture (only when it is the window the region was picked for)."""
+        if self._pipe and (hwnd is None or hwnd == self._hwnd):
             self._pipe.region = region
             self._pipe.still.reset()
 

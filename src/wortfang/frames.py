@@ -48,6 +48,10 @@ class StillDetector:
         ago = t - self.still_for - 1e-6        # the epsilon keeps float rounding from delaying the read
         self._pending, self._changed_at, self._first_change = True, ago, ago
 
+    def consume(self) -> None:
+        """The caller reads now regardless: forget the pending trigger."""
+        self._pending = False
+
     def update(self, thumb: np.ndarray, t: float) -> bool:
         if self._ref is None:
             self._ref = thumb

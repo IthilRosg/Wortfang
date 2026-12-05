@@ -147,7 +147,7 @@ def test_text_export_has_no_apostrophe_and_guards_formulas(nb, tmp_path):
     text = path.read_text(encoding="utf-8")
     assert n == 4 and text.startswith("#separator:tab")
     rows = [ln.split("\t") for ln in text.splitlines() if not ln.startswith("#")]
-    assert rows[0][0] == "Wort" and all(len(r) == 8 for r in rows)
+    assert "#columns:Wort	Lemma	Artikel" in text and rows[0][0] != "Wort" and all(len(r) == 8 for r in rows)
     bad = next(r for r in rows if r[1].strip() == "=cmd")
     assert bad[0].startswith(" =") and bad[3] == " +1 тест строка"      # protected without an apostrophe
     assert "'" not in "".join(r[0] + r[3] for r in rows)

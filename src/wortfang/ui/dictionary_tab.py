@@ -215,6 +215,9 @@ class DictionaryTab(ttk.Frame):
             return
         translated = [e for e in entries if e.ru]
         skipped = len(entries) - len(translated)
+        if not translated:
+            messagebox.showinfo("Wortfang", "В текущем списке нет слов с переводом: нечего экспортировать.", parent=self)
+            return
         ext, label = (".apkg", "Колода Anki") if kind == "apkg" else (".txt", "Текст для импорта в Anki")
         dest = filedialog.asksaveasfilename(parent=self, title="Экспорт", defaultextension=ext,
                                             initialfile=f"wortfang{ext}", filetypes=[(label, f"*{ext}")])

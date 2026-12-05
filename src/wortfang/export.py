@@ -6,8 +6,10 @@ that a spreadsheet could read as a formula (starts with = + - @) gets a leading 
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
+import os
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -46,16 +48,28 @@ def example_html(e: Entry) -> str:
                    for p, hit in split_highlight(e.example_de, e.surface))
 
 
+@contextlib.contextmanager
+def _replacing(path: str | Path):
+    """Yield a temporary sibling of `path`; it replaces `path` only after the write has succeeded."""
+    dest = Path(path)
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        yield tmp
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def write_text(entries: Sequence[Entry], path: str | Path) -> int:
-    """Tab-separated UTF-8 file with Anki's `#` directives. Returns the number of rows."""
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write("#separator:tab\n#html:true\n#tags column:8\n")
-        w = csv.writer(f, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
-        w.writerow(HEADER)
-        for e in entries:
-            esc = lambda s: safe_cell(html.escape(s))          # the file says #html:true, so text must be escaped
-            w.writerow([esc(e.title), esc(e.lemma), e.article, esc(e.ru), safe_cell(example_html(e)),
-                        esc(e.example_ru), esc(e.game), safe_cell(tag(e.game)) if e.game else "Wortfang"])
+    """Tab-separated UTF-8 file with Anki's `#` directives (column names are a directive, not a data row)."""
+    with _replacing(path) as tmp:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write("#separator:tab\n#html:true\n#tags column:8\n#columns:" + "\t".join(HEADER) + "\n")
+            w = csv.writer(f, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
+            for e in entries:
+                esc = lambda s: safe_cell(html.escape(s))      # the file says #html:true, so text must be escaped
+                w.writerow([esc(e.title), esc(e.lemma), e.article, esc(e.ru), safe_cell(example_html(e)),
+                            esc(e.example_ru), esc(e.game), safe_cell(tag(e.game)) if e.game else "Wortfang"])
     return len(entries)
 
 
@@ -83,5 +97,6 @@ def build_package(entries: Sequence[Entry], deck_name: str = "Wortfang"):
 
 
 def write_apkg(entries: Sequence[Entry], path: str | Path, deck_name: str = "Wortfang") -> int:
-    build_package(entries, deck_name).write_to_file(str(path))
+    with _replacing(path) as tmp:
+        build_package(entries, deck_name).write_to_file(str(tmp))
     return len(entries)

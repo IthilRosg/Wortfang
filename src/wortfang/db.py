@@ -4,6 +4,7 @@ One `Notebook` object = one connection; use one per thread (WAL lets them coexis
 Schema versioning is `PRAGMA user_version`; v0.1 databases (user_version 0 with
 `dialogs(norm,de,ru,seen)` + `vocab`) are migrated in place. v3 adds `lemmas.ru_auto`
 (1 = the meaning is a machine translation, not from the dictionary) and `gender_guess`.
+v4 gives every lemma a review card (databases imported from 0.1 had none).
 """
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ from . import srs
 from .dedupe import grows, related
 from .textutil import key
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+COMPLETE_WINDOW = timedelta(minutes=3)   # a half-typed line is completed within moments, not scenes later
 ARTICLE = {"m": "der", "f": "die", "n": "das"}
 SESSION_GAP = timedelta(minutes=30)     # a pause this long ends a play session
 
@@ -152,6 +154,8 @@ class Notebook:
                 if version < 3:
                     self.db.execute("ALTER TABLE lemmas ADD COLUMN ru_auto INTEGER NOT NULL DEFAULT 0")
                     self.db.execute("ALTER TABLE lemmas ADD COLUMN gender_guess INTEGER NOT NULL DEFAULT 0")
+                if version < 4:
+                    self.db.execute("INSERT OR IGNORE INTO cards(lemma_id) SELECT id FROM lemmas")
                 self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 self.db.execute("COMMIT")
             except BaseException:
@@ -168,22 +172,39 @@ class Notebook:
         self.db.execute("INSERT OR IGNORE INTO games(name) VALUES(?)", (name,))
         return self.db.execute("SELECT id FROM games WHERE name=?", (name,)).fetchone()[0]
 
-    def find_dialog(self, game: str, de: str) -> int | None:
-        """Id of a stored dialogue that is the same line as `de` (exact key, then fuzzy)."""
+    def find_dialog(self, game: str, de: str, speaker: str = "", ts: str | None = None) -> int | None:
+        """Id of a stored dialogue that is the same line as `de` (exact key, then fuzzy).
+
+        A stored line that `de` merely extends counts as the same line only while it can still be a half-typed
+        copy: seen moments ago and not spoken by somebody else. Otherwise 'Ich komme morgen.' and a later
+        'Ich komme morgen nicht.' (another scene, maybe another speaker) would overwrite each other.
+        """
         gid, norm = self.game_id(game), key(de)
         row = self.db.execute("SELECT id FROM dialogs WHERE game_id=? AND norm=?", (gid, norm)).fetchone()
         if row:
             return row[0]
         span = max(6, len(norm) // 4)
         # Similar length, or one text is the start of the other (a line caught half-typed).
-        for did, old in self.db.execute(
-                "SELECT id, de FROM dialogs WHERE game_id=? AND (ABS(length(norm)-?)<=? "
+        for did, old, old_speaker, last_seen in self.db.execute(
+                "SELECT id, de, speaker, last_seen FROM dialogs WHERE game_id=? AND (ABS(length(norm)-?)<=? "
                 "OR (length(norm)>=15 AND ? LIKE norm || '%') OR (?>=15 AND norm LIKE ? || '%')) "
                 "ORDER BY id DESC LIMIT 300",
-                (gid, len(norm), span, norm, len(norm), norm)):
-            if related(old, de):
-                return did
+                (gid, len(norm), span, norm, len(norm), norm)).fetchall():
+            if not related(old, de):
+                continue
+            if grows(old, de) and not self._still_typing(old_speaker, last_seen, speaker, ts or self.now()):
+                continue
+            return did
         return None
+
+    @staticmethod
+    def _still_typing(old_speaker: str, last_seen: str, speaker: str, ts: str) -> bool:
+        if old_speaker and speaker and old_speaker != speaker:
+            return False
+        try:
+            return datetime.fromisoformat(ts) - datetime.fromisoformat(last_seen) <= COMPLETE_WINDOW
+        except ValueError:
+            return False
 
     def _complete(self, did: int, de: str, ru: str, speaker: str) -> None:
         """A line first caught half-typed is replaced by its full text when that is seen later."""
@@ -206,14 +227,16 @@ class Notebook:
         """
         ts = self.now()
         with self.db:
-            did = self.find_dialog(game, de)
+            did = self.find_dialog(game, de, speaker, ts)
             is_new = did is None
             if is_new:
                 did = self.db.execute(
                     "INSERT INTO dialogs(game_id,norm,de,ru,speaker,first_seen,last_seen) VALUES(?,?,?,?,?,?,?)",
                     (self.game_id(game), key(de), de, ru, speaker, ts, ts)).lastrowid
             else:
-                self.db.execute("UPDATE dialogs SET times_seen=times_seen+1, last_seen=? WHERE id=?", (ts, did))
+                self.db.execute("UPDATE dialogs SET times_seen=times_seen+1, last_seen=?, "
+                                "ru=CASE WHEN ru='' THEN ? ELSE ru END WHERE id=?", (ts, ru, did))   # a model installed since
+                self.db.execute("UPDATE occurrences SET seen=? WHERE dialog_id=?", (ts, did))        # met again: still today's word
                 self._complete(did, de, ru, speaker)
             for cand, cand_ru, *extra in entries:
                 gender, auto, guess = (extra + ["", False, False])[:3]
@@ -265,16 +288,29 @@ class Notebook:
         return self.db.execute(sql, args).fetchall()
 
     # --- entries, cards, review (stage 3) ----------------------------------
-    _ENTRY_SQL = """SELECT l.lemma, l.display, l.kind, l.gender, l.gender_guess, l.ru, l.ru_manual, l.ru_auto,
+    @staticmethod
+    def _entry_sql(game: str = "", since: str | None = None) -> tuple[str, list]:
+        """SELECT of one entry; the example is the latest occurrence that fits the game and period being asked for."""
+        join, cond, args = "", "", []
+        if game:
+            join = " JOIN dialogs d3 ON d3.id=o3.dialog_id JOIN games g3 ON g3.id=d3.game_id"
+            cond += " AND g3.name=?"
+            args.append(game)
+        if since:
+            cond += " AND o3.seen>=?"
+            args.append(since)
+        sql = f"""SELECT l.lemma, l.display, l.kind, l.gender, l.gender_guess, l.ru, l.ru_manual, l.ru_auto,
                    l.known,
                    (SELECT COUNT(*) FROM occurrences o2 WHERE o2.lemma_id=l.id),
                    COALESCE(o.surface, l.display), COALESCE(d.de, ''), COALESCE(d.ru, ''),
                    COALESCE(g.name, ''), c.due, COALESCE(c.reps, 0)
                  FROM lemmas l
-                 LEFT JOIN occurrences o ON o.id=(SELECT MAX(id) FROM occurrences WHERE lemma_id=l.id)
+                 LEFT JOIN occurrences o ON o.id=(SELECT MAX(o3.id) FROM occurrences o3{join}
+                                                  WHERE o3.lemma_id=l.id{cond})
                  LEFT JOIN dialogs d ON d.id=o.dialog_id
                  LEFT JOIN games g ON g.id=d.game_id
                  LEFT JOIN cards c ON c.lemma_id=l.id"""
+        return sql, args
 
     @staticmethod
     def _entry(r) -> Entry:
@@ -282,7 +318,8 @@ class Notebook:
                      r[9], r[10], r[11], r[12], r[13], r[14], r[15])
 
     def entry(self, lemma: str) -> Entry | None:
-        row = self.db.execute(self._ENTRY_SQL + " WHERE l.lemma=?", (lemma,)).fetchone()
+        sql, _ = self._entry_sql()
+        row = self.db.execute(sql + " WHERE l.lemma=?", (lemma,)).fetchone()
         return self._entry(row) if row else None
 
     def entries(self, *, search: str = "", show: str = "new", game: str = "",
@@ -294,6 +331,7 @@ class Notebook:
         """
         conds = {"new": "l.known=0", "known": "l.known=1", "all": "1", "manual": "l.ru_manual=1",
                  "auto": "l.ru_auto=1", "untranslated": "l.ru=''"}
+        sql, lead = self._entry_sql(game, since)
         where, args = [conds[show]], []
         if search.strip():
             like = f"%{search.strip()}%"
@@ -306,11 +344,11 @@ class Notebook:
         if since:
             where.append("EXISTS (SELECT 1 FROM occurrences s WHERE s.lemma_id=l.id AND s.seen>=?)")
             args.append(since)
-        sql = self._ENTRY_SQL + " WHERE " + " AND ".join(where) + " ORDER BY l.id DESC"
+        sql += " WHERE " + " AND ".join(where) + " ORDER BY l.id DESC"
         if limit is not None:
             sql += " LIMIT ?"
             args.append(limit)
-        return [self._entry(r) for r in self.db.execute(sql, args)]
+        return [self._entry(r) for r in self.db.execute(sql, [*lead, *args])]
 
     def games(self) -> list[str]:
         return [r[0] for r in self.db.execute("SELECT name FROM games ORDER BY name")]

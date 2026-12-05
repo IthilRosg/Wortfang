@@ -12,8 +12,34 @@ def data_dir() -> Path:
     return base
 
 
+def legacy_notebook_path() -> Path | None:
+    """Where DialogDE 0.1 kept its vocabulary (None when WORTFANG_HOME says this is not a normal install)."""
+    local = os.environ.get("LOCALAPPDATA")
+    if os.environ.get("WORTFANG_HOME") or not local:
+        return None
+    return Path(local) / "DialogDE" / "vocabulary.sqlite3"
+
+
 def notebook_path() -> Path:
-    return data_dir() / "notebook.sqlite"
+    """The notebook; on the first start after 0.1 its words are copied over (the old file stays untouched)."""
+    path = data_dir() / "notebook.sqlite"
+    old = legacy_notebook_path()
+    if not path.exists() and old is not None and old.is_file():
+        try:
+            import sqlite3
+            src = sqlite3.connect(old.as_uri() + "?mode=ro", uri=True)
+            dst = sqlite3.connect(path.with_suffix(".importing"))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+            path.with_suffix(".importing").replace(path)      # Notebook() upgrades it to the current schema
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("could not import the DialogDE 0.1 vocabulary")
+            path.with_suffix(".importing").unlink(missing_ok=True)
+    return path
 
 
 BUNDLED = Path(__file__).resolve().parent / "data"

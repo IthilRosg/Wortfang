@@ -90,6 +90,8 @@ class Pipeline:
         self._misses = 0        # consecutive reads that found no dialogue
         self._stale = 0         # consecutive reads dropped because the picture kept changing
         self._idle_warned = False
+        self._inflight_ctx: tuple[np.ndarray, bool] | None = None
+        self._retry: tuple[str, str] | None = None   # a line the stabiliser let through but the notebook has not stored yet
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def pause(self, paused: bool = True) -> None:
@@ -117,6 +119,10 @@ class Pipeline:
     def poll(self) -> Event | None:
         if self._paused:
             return None
+        if self._retry is not None:
+            ev = self._store()
+            self._set("watching")
+            return ev
         if self.source.closed:
             self._set("closed", "Окно игры закрыто или недоступно для захвата")
             return None
@@ -141,7 +147,9 @@ class Pipeline:
         thumb = to_gray_small(crop)
         forced, self._force = self._force, False
         if forced:
-            self.still.force_pending(now)
+            self.still.update(thumb, now)          # keep the reference picture current, but do not wait for it to settle
+            self.still.consume()
+            return self._read(crop, thumb, now, True)
         if not self.still.update(thumb, now):
             self._set("watching", "")
             self._watchdog(now)
@@ -175,18 +183,36 @@ class Pipeline:
                                   "Проверьте, что выбрана область диалога")
 
     def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool) -> Event | None:
-        if self._inflight is not None and not self._inflight.done():
+        if self._inflight is None:
+            self._set("reading")
+            self._inflight = self._pool.submit(read_dialog, self.engine, crop)
+            self._inflight_ctx = (thumb, forced)
+            wait = self.ocr_timeout
+        elif not self._inflight.done():
+            if forced:
+                self._force = True                 # a manual request must not be lost while the OCR is busy
             self.still.force_pending(now)          # previous OCR still running: try again next poll
             return None
-        self._set("reading")
-        self._inflight = self._pool.submit(read_dialog, self.engine, crop)
+        else:
+            wait = 0.0                             # a slow OCR from an earlier poll has finished: take its result
+            if forced:
+                self._force = True                 # ...and read the current picture too, as the user asked
+        fut = self._inflight
         try:
-            reading = self._inflight.result(timeout=self.ocr_timeout)
+            reading = fut.result(timeout=wait)
         except FutureTimeout:
-            log.warning("OCR took longer than %.1f s; skipped this frame", self.ocr_timeout)
+            # keep the call: with an OCR that always needs longer than the timeout its result is still collected
+            log.warning("OCR took longer than %.1f s; will collect it on the next poll", self.ocr_timeout)
             self.still.force_pending(now)
             self._set("watching", "Распознавание замедлилось, повторю")
             return None
+        except BaseException:
+            self._inflight = None
+            raise
+        self._inflight = None
+        thumb, forced = self._inflight_ctx         # the frame this reading belongs to, not the one of this poll
+        if self._paused:
+            return None                            # paused while reading: nothing may be stored after the click
         self._set("watching")
         if reading is None:
             self._miss()
@@ -214,7 +240,14 @@ class Pipeline:
         if not line:
             return None
         self.status.seen += 1
-        return self._record(line, reading.speaker)
+        self._retry = (line, reading.speaker)      # kept until the notebook has really accepted it
+        return self._store()
+
+    def _store(self) -> Event:
+        line, speaker = self._retry
+        ev = self._record(line, speaker)           # a database hiccup raises here and the line stays in _retry
+        self._retry = None
+        return ev
 
     def _record(self, line: str, speaker: str) -> Event:
         known = self.notebook.known_lemmas()

@@ -212,7 +212,7 @@ class CaptureTab(ttk.Frame):
 
     # --- region -----------------------------------------------------------------------------
     def pick_region(self) -> None:
-        win = self.selected()
+        win = self.app.capture.picker_target(self.selected())     # while capturing: the captured window, not the list's
         if win is None:
             messagebox.showinfo("Wortfang", "Сначала выберите окно игры.")
             return
@@ -248,7 +248,7 @@ class CaptureTab(ttk.Frame):
 
         def save(region: Region) -> None:
             Profiles(paths.profiles_path()).save(key, region)
-            engine_holder.set_region(region)
+            engine_holder.set_region(region, win.hwnd)
             self.note_label.configure(text="Область сохранена для этой игры")
 
         RegionPicker(self.winfo_toplevel(), image, controller.saved_region(win), default,

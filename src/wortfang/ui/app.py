@@ -128,7 +128,10 @@ class App(tk.Tk):
     def _tab_changed(self, _event=None) -> None:
         current = self.tabs.nametowidget(self.tabs.select())
         if current is self.dictionary_tab:
-            self.dictionary_tab.reload()
+            if self.dictionary_tab.editing():       # an unsaved translation survives a trip to another tab
+                self._dirty = True
+            else:
+                self.dictionary_tab.reload()
         elif current is self.review_tab:
             self.review_tab.refresh()
 

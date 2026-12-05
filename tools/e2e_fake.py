@@ -5,6 +5,7 @@ Run: uv run python tools/e2e_fake.py [--phase 30]
 Success: dialogue events keep arriving in every phase, nothing crashes, CPU stays low.
 """
 import argparse
+import difflib
 import ctypes
 import ctypes.wintypes
 import functools
@@ -18,6 +19,7 @@ from wortfang import capture
 from wortfang.db import Notebook
 from wortfang.ocr import RapidEngine
 from wortfang.pipeline import Pipeline
+from fake_game import LINES
 
 ROOT = Path(__file__).resolve().parent
 
@@ -27,6 +29,11 @@ def main() -> int:
     ap.add_argument("--phase", type=float, default=30, help="seconds per phase")
     ap.add_argument("--phases", default="normal,covered,resized,back", help="comma separated subset")
     a = ap.parse_args()
+    known = ("normal", "covered", "resized", "back")
+    asked = [p for p in a.phases.split(",") if p]
+    if not asked or any(p not in known for p in asked):      # an empty or misspelled plan must not "pass"
+        print(f"--phases must be a non-empty subset of {','.join(known)}")
+        return 2
     game = subprocess.Popen([sys.executable, str(ROOT / "fake_game.py"), "--hold", "2.5", "--cps", "40"])
     try:
         win = None
@@ -80,7 +87,14 @@ def main() -> int:
             print(" ", p, "|", text)
         for (de,) in pipe.notebook.db.execute("SELECT de FROM dialogs ORDER BY id"):
             print("  stored:", de)
-        ok = all(v > 0 for v in per.values()) and pipe.status.errors == 0
+        stored = [de for (de,) in pipe.notebook.db.execute("SELECT de FROM dialogs")]
+        phrases = [text for _, text in LINES]
+        best = lambda de: max(difflib.SequenceMatcher(None, de, t).ratio() for t in phrases)
+        wrong = [de for de in stored if best(de) < 0.9]          # garbage or a badly cut line
+        found = {i for i, t in enumerate(phrases) if any(difflib.SequenceMatcher(None, de, t).ratio() >= 0.9 for de in stored)}
+        print(f"phrases of the fake game found: {len(found)} of {len(phrases)}; not matching any: {len(wrong)}")
+        ok = (plan and all(v > 0 for v in per.values()) and pipe.status.errors == 0
+              and not wrong and len(found) >= min(3, len(phrases)))
         print("RESULT:", "PASS" if ok else "FAIL")
         return 0 if ok else 1
     finally:

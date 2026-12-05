@@ -93,8 +93,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("Hotkeys already used by another program: " + ", ".join(busy), file=sys.stderr)
     print(f"Capturing {win.title!r} ({win.exe}). Ctrl+Alt+F9 pause, Ctrl+Alt+F10 record now, Ctrl+C quit.")
     stop = threading.Event()
-    if args.seconds > 0:
-        threading.Timer(args.seconds, stop.set).start()
+    timer = threading.Timer(args.seconds, stop.set) if args.seconds > 0 else None
+    if timer:
+        timer.daemon = True
+        timer.start()
     wall0, cpu0 = time.monotonic(), time.process_time()
     source.start()
     try:
@@ -102,6 +104,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         log.info("stopped by the user")
     finally:
+        if timer:
+            timer.cancel()
         stop.set()
         keys.stop()
         source.stop()
