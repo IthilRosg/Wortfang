@@ -62,6 +62,38 @@ def test_line_clicked_past_during_ocr_is_not_lost():
     assert texts == [A, B] and p.status.recorded == 2
 
 
+class _ChangesDuringOcr(Eng):
+    """The picture changes while the first OCR runs and then keeps moving (animated scene behind the bubble)."""
+    def __init__(self, pipe, **kw):
+        super().__init__(**kw)
+        self.pipe = pipe
+
+    def read(self, img):
+        out = super().read(img)
+        if self.calls == 1:
+            self.pipe.source.image = noise(7)
+        return out
+
+
+def test_a_picture_that_changed_during_ocr_does_not_slow_the_next_look():
+    p = make()
+    p.engine = _ChangesDuringOcr(p, body=A)
+    base = p.still.max_wait
+    step(p, 0)
+    step(p)
+    assert p._stale == 1 and p.still.max_wait == base           # live run: it used to double (6 -> 12 -> 24 s)
+
+
+def test_held_line_is_stored_when_nothing_follows_it():
+    p = make()
+    p.engine = _ChangesDuringOcr(p, body=A)
+    step(p, 0)
+    assert step(p) is None and p._held is not None              # read, but the picture moved: held back
+    assert step(p, 1.0) is None                                 # a moment later it is still waiting
+    ev = step(p, 4.0)                                           # nobody replaced it: it was a line of its own
+    assert ev and ev.de == A and p.status.recorded == 1
+
+
 def test_last_line_of_a_scene_is_kept_when_the_box_closes_during_ocr():
     p = make()
 

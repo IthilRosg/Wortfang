@@ -32,7 +32,8 @@ from .translate import Translator
 log = logging.getLogger(__name__)
 
 MAX_STALE = 5            # re-reads allowed when the picture changed during OCR (then take what we have)
-MAX_WAIT_IDLE = 60.0     # longest settle wait after repeated empty readings
+HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
+MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
 
@@ -93,6 +94,7 @@ class Pipeline:
         self._inflight_ctx: tuple[np.ndarray, bool] | None = None
         self._queue: list[tuple[str, str]] = []      # lines let through but not stored yet (a database hiccup keeps them)
         self._held: tuple[str, str] | None = None    # a settled line the player clicked past while OCR was running
+        self._held_at = 0.0
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def pause(self, paused: bool = True) -> None:
@@ -121,6 +123,8 @@ class Pipeline:
     def poll(self) -> Event | None:
         if self._paused:
             return None
+        if self._held is not None and self.clock() - self._held_at >= HELD_TIMEOUT and self._inflight is None:
+            self._release_held(None)               # nothing superseded it for a while: it was a line of its own
         if self._queue:
             ev = self._store()
             self._set("watching")
@@ -224,10 +228,11 @@ class Pipeline:
         q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
             self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
-            self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._stale)   # moving scene: look less often
+            # no back-off here: dialogue is on screen, so waiting longer only loses lines (live run: 6 -> 24 s)
             if q.ok:                          # ...or the player clicked on: keep this line until we know which
                 self._release_held(text)
                 self._held = (text, reading.speaker)
+                self._held_at = now
             log.debug("picture changed during OCR; reading again once it settles")
             return self._store() if self._queue else None
         self._stale = 0
