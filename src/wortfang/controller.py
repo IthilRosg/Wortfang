@@ -150,6 +150,7 @@ class Capture:
         from .dictionary import Dictionary
         from .translate import Local
         notebook = keys = None
+        failed = False
         try:
             self._post("note", "Загружаю словарь и модель перевода…")
             dictionary = Dictionary(paths.dictionary_path()) if paths.dictionary_path().exists() else None
@@ -176,6 +177,7 @@ class Capture:
             pipe.run(self._stop)
         except Exception as e:
             log.exception("capture thread failed")
+            failed = True
             self._post("status", Status("error", f"Захват остановлен: {e}"))
         finally:
             self._stop.set()
@@ -186,5 +188,6 @@ class Capture:
             if notebook:
                 notebook.close()
             self._pipe = self._source = None
-            self._post("note", "Захват остановлен")
+            if not failed:                        # on a failure the reason stays on screen
+                self._post("note", "Захват остановлен")
             self._post("stopped", None)

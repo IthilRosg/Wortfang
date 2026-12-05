@@ -57,8 +57,21 @@ def test_release_without_hash_or_archive_is_an_error():
         check("0.2.0", get_json=lambda u: release_json(digest=""))
     with pytest.raises(UpdateError):
         check("0.2.0", get_json=lambda u: release_json(name="notes.txt"))
-    with pytest.raises(UpdateError):
-        check("0.2.0", get_json=lambda u: {"tag_name": "nightly", "assets": []})
+    assert check("0.2.0", get_json=lambda u: {"tag_name": "nightly", "assets": []}) is None   # no program release at all
+
+
+def test_data_release_as_latest_does_not_hide_the_program_release():
+    """Audit M5: `models-1` published after v0.3.0 becomes GitHub's "latest"; the check must look further back."""
+    models = {"tag_name": "models-1", "assets": []}
+    listing = [models, {"tag_name": "v0.4.0", "draft": True}, {"tag_name": "v0.3.5", "prerelease": True},
+               release_json()]
+
+    def get_json(url):
+        return listing if "per_page" in url else models
+
+    r = check("0.2.0", get_json=get_json, get_text=lambda u: "")
+    assert r is not None and r.tag == release_json()["tag_name"]
+    assert check("0.9.0", get_json=get_json) is None
 
 
 def test_foreign_host_refused():

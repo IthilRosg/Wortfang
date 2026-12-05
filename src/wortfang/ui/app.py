@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -117,7 +118,7 @@ class App(tk.Tk):
                 self.settings.save()
             elif kind == "release":
                 self.capture_tab.show_update(value)
-        if self._dirty:
+        if self._dirty and not self.dictionary_tab.editing():     # never wipe a translation being typed
             self._dirty = False
             self.dictionary_tab.reload()
             self.review_tab.refresh()
@@ -136,8 +137,13 @@ class App(tk.Tk):
                 not isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox)):
             self.review_tab.on_key(event)
 
+    def report_callback_exception(self, exc, val, tb) -> None:
+        """Tk swallows handler errors (the windowed build has no stderr): put them in the log so diagnostics show them."""
+        log.error("unhandled error in a UI handler", exc_info=(exc, val, tb))
+
     def close(self) -> None:
-        self.settings.geometry = self.geometry()
+        if self.state() != "zoomed":          # a maximized window reports the whole screen: restoring that would overflow
+            self.settings.geometry = self.geometry()
         self.settings.save()
         self.overlay.hide()
         self.speaker.stop()
@@ -148,5 +154,8 @@ class App(tk.Tk):
 
 def main() -> int:
     logsetup.setup()
+    sys.excepthook = lambda *exc: log.error("uncaught exception", exc_info=exc)
+    threading.excepthook = lambda a: log.error("uncaught exception in thread %s", a.thread and a.thread.name,
+                                                exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
     App().mainloop()
     return 0

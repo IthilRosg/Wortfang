@@ -58,7 +58,7 @@ def main(argv: list[str]) -> int:
         print("written:", MANIFEST)
     print(f"""
 To publish (only on the owner's explicit command; this script does not do it):
-  gh release create {TAG} --repo IthilRosg/Wortfang --title "Translation model (opus-mt-tc-big-de-zle, CT2 int8)" \\
+  gh release create {TAG} --repo IthilRosg/Wortfang --latest=false --title "Translation model (opus-mt-tc-big-de-zle, CT2 int8)" \\
      --notes "Model files for Wortfang. CC BY 4.0, see THIRD_PARTY.txt. Fetched by the app on first run." \\
      {" ".join(str(folder / n) for n in FILES)}
 Afterwards check the download from a clean data folder:  WORTFANG_HOME=<empty dir>  and press 'Скачать' in the app.""")

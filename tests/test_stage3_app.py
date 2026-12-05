@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
+from conftest import make_tk
 from wortfang import controller, diagnostics, srs
 from wortfang.analyze import Candidate
 from wortfang.db import Notebook
@@ -138,10 +139,10 @@ def app(tmp_path, monkeypatch):
     for i, (lemma, ru) in enumerate([("Hund", "собака"), ("Katze", "кошка"), ("Haus", "")]):
         n.add_dialog("Heartopia", f"Satz {i} mit {lemma} und noch mehr Text.", "", [(C(lemma), ru, "m")])
     try:
-        a = App(Settings(check_updates=False, overlay=False), n, offer_models=False)
-    except tk.TclError as e:
+        a = make_tk(lambda: App(Settings(check_updates=False, overlay=False), n, offer_models=False))
+    except BaseException:                     # the skip/fail raised by make_tk: do not leave the database open
         n.close()
-        pytest.skip(f"no display: {e}")
+        raise
     a.withdraw()
     yield a
     a.close()
@@ -186,3 +187,21 @@ def test_ui_resizes_without_errors(app):
         app.geometry(geo)
         app.update()
     assert app.winfo_width() > 0
+
+
+def test_ui_refresh_from_capture_does_not_wipe_a_translation_being_typed(app):
+    """Audit M1: new lines from the capture thread refresh the dictionary; an unsaved edit must survive that."""
+    d = app.dictionary_tab
+    d.reload()
+    iid = next(i for i, e in d.rows.items() if e.lemma == "Hund")
+    d.tree.selection_set(iid)
+    app.update_idletasks()
+    d.ru_var.set("моя правка в процессе")
+    assert d.editing()
+    app.notebook_changed()
+    app._poll()
+    assert d.ru_var.get() == "моя правка в процессе" and app._dirty       # refresh postponed, not lost
+    d.save()
+    assert not d.editing()
+    app._poll()
+    assert not app._dirty

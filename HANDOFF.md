@@ -37,12 +37,12 @@ Codex сделал версию 0.1 (`Wortfang-Windows-0.1-codex-original.zip` (
 
 ## Состояние репозитория
 Рабочее название — **Wortfang**, репозиторий `IthilRosg/Wortfang`. Пакет `src/wortfang`; этап 1 (БД v3, словарь, перевод,
-обогащение, проверка обновлений через GitHub Releases) этап 2 (захват WGC, OCR, конвейер, горячие клавиши, CLI) этап 3 (интерфейс на Tkinter: захват, словарь, повторение SM-2, экспорт .apkg/txt, выбор области, озвучка, диагностика) и этап 4 (PyInstaller + установщик Inno Setup, модель перевода качается при первом запуске, README, THIRD_PARTY) готовы, 134 теста (+1 пропущен).
+обогащение, проверка обновлений через GitHub Releases) этап 2 (захват WGC, OCR, конвейер, горячие клавиши, CLI) этап 3 (интерфейс на Tkinter: захват, словарь, повторение SM-2, экспорт .apkg/txt, выбор области, озвучка, диагностика) и этап 4 (PyInstaller + установщик Inno Setup, модель перевода качается при первом запуске, README, THIRD_PARTY) готовы; этап 5 выполнен частично (синтетический стенд, прогон собранной программы, аудит агентом вместо Codex, исправления) — 143 теста (+1 пропущен).
 Исследование словаря и модели — `docs/RESEARCH-1.4-1.5.md`; журнал сборки — в конце `docs/Wortfang-PLAN.md`.
 Запуск: `uv run python -m wortfang` открывает окно приложения; для скриптов `uv run python -m wortfang windows` (список окон), `uv run python -m wortfang run --window Heartopia [--no-translate] [--seconds N]`.
 Проверка без игры: `uv run python tools/e2e_fake.py --phase 25`. Сборка: `uv run python tools/build.py --installer` (нужен Inno Setup 6: `winget install JRSoftware.InnoSetup`) → `dist/Wortfang-<вер>-win64.zip` и `-setup.exe`; проверка собранного: `dist/Wortfang/Wortfang.exe selftest отчёт.json`. Скриншоты README: `tools/make_screenshots.py`.
 Файлы модели перевода должны лежать в релизе `models-1` (хеши уже в `src/wortfang/data/models_manifest.json`, команда публикации выводится `tools/pack_models.py <папка с моделью>`), но релиз НЕ создан: только по команде владельца «опубликуй». Пока его нет, кнопка «Скачать» даст ошибку, работает «Взять из папки…».
-Не проверено на этапе 4: чистая Windows 11 (VM), настоящая загрузка модели, SmartScreen, сборка по тегу в GitHub Actions, собранная программа на живой игре. Далее по плану: этап 5 (живая проверка, аудит).
+Не проверено (этапы 4–5): чистая Windows 11 (VM), установка пересобранного установщика, настоящая загрузка модели, SmartScreen, сборка по тегу в GitHub Actions, **живой сеанс 30–60 мин на Heartopia (5.2)**, независимый аудит именно в Codex (был агент-заменитель). Отложенные замечания аудита (L1, L4, L6, L9–L11) перечислены в журнале, этап 5 в `docs/Wortfang-PLAN.md`. Далее: владелец разворачивает Heartopia и открывает диалог → живой сеанс 5.2; выдача только по «опубликуй».
 - `fixtures/heartopia_dialog_crop.png` — кроп диалога.
   Эталонный текст кропа: «Ach, egal! Während ich Obst pflücke, düse ich einfach in der Gegend herum und halte Ausschau,
   was da so wild los ist! Ähm, nein, ich meine, ich beseitige alle Gefahren!» (говорящий Elsasani).
@@ -53,7 +53,7 @@ Codex сделал версию 0.1 (`Wortfang-Windows-0.1-codex-original.zip` (
 - Не вошло в архив: `.venv/` (пересоздать `uv sync --python 3.12`), `spikes/out/`.
 
 ## Что сейчас в процессе
-Heartopia у владельца установлена и запущена для тестов (окно `Heartopia`, exe `xdt.exe`), но во время проверки была **свёрнута**:
+Heartopia у владельца установлена и запущена для тестов (окно `Heartopia`, exe `xdt.exe`), но во время этапа 5 была **свёрнута**:
 кадров из свёрнутого окна нет. Для проверки на реальной игре её нужно развернуть (можно оставить под другими окнами) и открыть диалог.
 
 ## Что проверить в реальной игре (главный пробел)

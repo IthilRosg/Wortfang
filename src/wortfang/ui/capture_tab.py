@@ -1,6 +1,7 @@
 """«Захват»: pick the game window, start/stop, see what is being recorded, choose the region."""
 from __future__ import annotations
 
+import logging
 import threading
 import tkinter as tk
 import webbrowser
@@ -164,7 +165,8 @@ class CaptureTab(ttk.Frame):
         self.start_btn.configure(text="Начать захват", state="normal")
         self.pause_btn.configure(state="disabled")
         self.now_btn.configure(state="disabled")
-        self.state_label.configure(text="Остановлено")
+        if self.status.state != "error":
+            self.state_label.configure(text="Остановлено")
         self.app.overlay.hide()
 
     # --- messages from the capture thread -------------------------------------------------
@@ -222,7 +224,11 @@ class CaptureTab(ttk.Frame):
         cap = self.app.capture
 
         def work() -> None:
-            image = cap.frame() if cap.running else controller.grab_frame(win)
+            try:
+                image = cap.frame() if cap.running else controller.grab_frame(win)
+            except Exception:
+                logging.getLogger(__name__).exception("grabbing a frame for the region picker failed")
+                image = None                  # the button must come back even if the window vanished meanwhile
             self.after(0, lambda: self._open_picker(win, image))
 
         threading.Thread(target=work, daemon=True).start()

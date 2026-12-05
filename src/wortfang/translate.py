@@ -45,8 +45,11 @@ class Local:
         self._lock = threading.Lock()
         self._tr = self._src = self._tgt = None
 
+    FILES = ("model.bin", "shared_vocabulary.json", "source.spm", "target.spm", "config.json")
+
     def available(self) -> bool:
-        return (self.model_dir / "model.bin").exists() and (self.model_dir / "source.spm").exists()
+        """All model files are there (a download cut off near the end must not count as an installed model)."""
+        return all((self.model_dir / n).is_file() for n in self.FILES)
 
     def _load(self) -> None:
         if self._tr is not None:
@@ -55,10 +58,11 @@ class Local:
             raise FileNotFoundError(f"translation model not found in {self.model_dir} (see tools/convert_model.py)")
         import ctranslate2
         import sentencepiece as spm
-        self._tr = ctranslate2.Translator(str(self.model_dir), device="cpu", compute_type="int8",
-                                          inter_threads=1, intra_threads=self.threads)
-        self._src = spm.SentencePieceProcessor(str(self.model_dir / "source.spm"))
-        self._tgt = spm.SentencePieceProcessor(str(self.model_dir / "target.spm"))
+        tr = ctranslate2.Translator(str(self.model_dir), device="cpu", compute_type="int8",
+                                    inter_threads=1, intra_threads=self.threads)
+        src = spm.SentencePieceProcessor(str(self.model_dir / "source.spm"))
+        tgt = spm.SentencePieceProcessor(str(self.model_dir / "target.spm"))
+        self._tr, self._src, self._tgt = tr, src, tgt      # all or nothing: a failed load is retried next time
 
     def _run(self, sentence: str) -> str:
         tokens = [self.PREFIX] + self._src.encode(sentence, out_type=str) + ["</s>"]

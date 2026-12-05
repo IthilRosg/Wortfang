@@ -9,6 +9,7 @@ import tkinter as tk
 
 import pytest
 
+from conftest import make_tk
 from wortfang import models, paths
 from wortfang.models import Asset, Manifest
 
@@ -181,10 +182,7 @@ def test_dialog_downloads_through_fake_opener(tmp_path, monkeypatch):
     monkeypatch.setenv("WORTFANG_HOME", str(tmp_path))
     monkeypatch.setattr(models, "_target", lambda dest: tmp_path / "m")
     from wortfang.ui.models_dialog import ModelsDialog
-    try:
-        root = tk.Tk()
-    except tk.TclError as e:
-        pytest.skip(f"no display: {e}")
+    root = make_tk()
     root.withdraw()
     results = []
     dlg = ModelsDialog(root, results.append, manifest=MANIFEST, opener=make_opener())

@@ -110,9 +110,24 @@ def check(current: str = __version__, *, repo: str = REPO,
     data = get_json(f"https://api.github.com/repos/{repo}/releases/latest")
     tag = data.get("tag_name", "")
     try:
-        newer = parse_version(tag) > parse_version(current)
-    except ValueError as e:
-        raise UpdateError(str(e)) from None
+        parse_version(tag)
+    except ValueError:
+        # "latest" can be a data release such as `models-1`: look for the newest real program release instead
+        listing = get_json(f"https://api.github.com/repos/{repo}/releases?per_page=30")
+        data = None
+        for item in listing if isinstance(listing, list) else []:
+            if item.get("draft") or item.get("prerelease"):
+                continue
+            try:
+                parse_version(item.get("tag_name", ""))
+            except ValueError:
+                continue
+            data = item
+            break
+        if data is None:
+            return None
+        tag = data["tag_name"]
+    newer = parse_version(tag) > parse_version(current)
     if not newer:
         return None
     assets = data.get("assets", [])

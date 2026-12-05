@@ -93,7 +93,8 @@ class Dictionary:
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"dictionary not found: {path} (build it with tools/build_dictionary.py)")
-        self.db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, check_same_thread=False)
+        # as_uri() escapes '#', '%', '?' and spaces; a raw path would open another file or none at all
+        self.db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False)
 
     def close(self) -> None:
         self.db.close()

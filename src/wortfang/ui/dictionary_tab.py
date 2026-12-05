@@ -125,15 +125,27 @@ class DictionaryTab(ttk.Frame):
             tags = tuple(t for t, on in (("known", e.known), ("manual", e.ru_manual)) if on)
             iid = self.tree.insert("", "end", values=(e.title, e.ru or "—", e.encounters, e.game), tags=tags)
             self.rows[iid] = e
+        first = None
         for iid, e in self.rows.items():
             if e.lemma in keep:
                 self.tree.selection_add(iid)
+                first = first or iid
+        if first:
+            self.tree.see(first)                  # a refresh must not throw the list back to the top
         total = nb.stats()["lemmas"]
         self.count.configure(text=f"Показано {len(entries)} из {total}")
         self._select()
 
     def _selected(self) -> list[Entry]:
         return [self.rows[i] for i in self.tree.selection() if i in self.rows]
+
+    def editing(self) -> bool:
+        """True while the user has typed something into the edit fields that is not saved yet."""
+        sel = self._selected()
+        if len(sel) != 1:
+            return False
+        one = sel[0]
+        return self.ru_var.get().strip() != one.ru.strip() or self.article_var.get() != GENDER_TO_ARTICLE[one.gender]
 
     def _select(self) -> None:
         sel = self._selected()

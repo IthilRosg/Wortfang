@@ -53,9 +53,9 @@ def write_text(entries: Sequence[Entry], path: str | Path) -> int:
         w = csv.writer(f, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
         w.writerow(HEADER)
         for e in entries:
-            w.writerow([safe_cell(e.title), safe_cell(e.lemma), e.article, safe_cell(e.ru),
-                        example_html(e).replace("\t", " ").replace("\n", " "), safe_cell(e.example_ru),
-                        safe_cell(e.game), tag(e.game) if e.game else "Wortfang"])
+            esc = lambda s: safe_cell(html.escape(s))          # the file says #html:true, so text must be escaped
+            w.writerow([esc(e.title), esc(e.lemma), e.article, esc(e.ru), safe_cell(example_html(e)),
+                        esc(e.example_ru), esc(e.game), safe_cell(tag(e.game)) if e.game else "Wortfang"])
     return len(entries)
 
 

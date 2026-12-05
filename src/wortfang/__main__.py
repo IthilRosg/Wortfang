@@ -107,12 +107,47 @@ def cmd_run(args: argparse.Namespace) -> int:
         source.stop()
         pipe.notebook.close()
     wall = max(time.monotonic() - wall0, 1e-6)
-    print(f"Recorded {pipe.status.recorded} new lines; CPU {100 * (time.process_time() - cpu0) / wall:.1f}% of one core.")
+    peak = _peak_memory_mb()
+    print(f"Recorded {pipe.status.recorded} new lines; CPU {100 * (time.process_time() - cpu0) / wall:.1f}% of one core"
+          + (f"; peak memory {peak:.0f} MB." if peak else "."))
     return 0
+
+
+def _peak_memory_mb() -> float | None:
+    """Peak working set of this process (Windows only), for the live-session report."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD), ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t), ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t)]
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        if psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(c), c.cb):
+            return c.PeakWorkingSetSize / (1 << 20)
+    except Exception:
+        pass
+    return None
+
+
+def _tolerate_console(streams=None) -> None:
+    """A cp1251 console must not crash on "ö" (replace it instead); the windowed build has no streams at all."""
+    for stream in streams if streams is not None else (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    _tolerate_console()
     if args.cmd == "windows":
         return cmd_windows()
     if args.cmd == "run":
