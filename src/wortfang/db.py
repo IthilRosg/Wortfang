@@ -5,6 +5,8 @@ Schema versioning is `PRAGMA user_version`; v0.1 databases (user_version 0 with
 `dialogs(norm,de,ru,seen)` + `vocab`) are migrated in place. v3 adds `lemmas.ru_auto`
 (1 = the meaning is a machine translation, not from the dictionary) and `gender_guess`.
 v4 gives every lemma a review card (databases imported from 0.1 had none).
+v5 adds `dialogs.kind`: 'speech' (a character with a name plate), 'answer' (a button offered to the player) or
+'system' (no name plate: a toast, a cut-scene subtitle, text of a menu). Old rows are sorted by their speaker.
 """
 from __future__ import annotations
 
@@ -18,10 +20,19 @@ from . import srs
 from .dedupe import grows, related
 from .textutil import key
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+PLAYER = "Игрок"        # speaker label of the answer buttons offered to the player
+KINDS = ("speech", "answer", "system")
 COMPLETE_WINDOW = timedelta(minutes=3)   # a half-typed line is completed within moments, not scenes later
 ARTICLE = {"m": "der", "f": "die", "n": "das"}
 SESSION_GAP = timedelta(minutes=30)     # a pause this long ends a play session
+
+
+def kind_for(speaker: str) -> str:
+    """What sort of line this is, told by who speaks it: a name plate means a character is talking."""
+    if speaker == PLAYER:
+        return "answer"
+    return "speech" if speaker else "system"
 
 
 def _now() -> str:
@@ -156,6 +167,11 @@ class Notebook:
                     self.db.execute("ALTER TABLE lemmas ADD COLUMN gender_guess INTEGER NOT NULL DEFAULT 0")
                 if version < 4:
                     self.db.execute("INSERT OR IGNORE INTO cards(lemma_id) SELECT id FROM lemmas")
+                if version < 5:
+                    if "kind" not in {r[1] for r in self.db.execute("PRAGMA table_info(dialogs)")}:
+                        self.db.execute("ALTER TABLE dialogs ADD COLUMN kind TEXT NOT NULL DEFAULT 'speech'")
+                    self.db.execute("UPDATE dialogs SET kind='answer' WHERE speaker=?", (PLAYER,))
+                    self.db.execute("UPDATE dialogs SET kind='system' WHERE speaker=''")
                 self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 self.db.execute("COMMIT")
             except BaseException:
@@ -215,8 +231,9 @@ class Notebook:
         if self.db.execute("SELECT 1 FROM dialogs WHERE game_id=? AND norm=? AND id<>?", (gid, key(de), did)).fetchone():
             return
         self.db.execute("UPDATE dialogs SET norm=?, de=?, ru=CASE WHEN ?<>'' THEN ? ELSE ru END, "
-                        "speaker=CASE WHEN speaker='' THEN ? ELSE speaker END WHERE id=?",
-                        (key(de), de, ru, ru, speaker, did))
+                        "speaker=CASE WHEN speaker='' THEN ? ELSE speaker END, "
+                        "kind=CASE WHEN speaker='' THEN ? ELSE kind END WHERE id=?",
+                        (key(de), de, ru, ru, speaker, kind_for(speaker), did))
 
     def add_dialog(self, game: str, de: str, ru: str, entries: Iterable[tuple], speaker: str = "") -> tuple[int, bool]:
         """Store a dialogue line and its vocabulary.
@@ -231,8 +248,8 @@ class Notebook:
             is_new = did is None
             if is_new:
                 did = self.db.execute(
-                    "INSERT INTO dialogs(game_id,norm,de,ru,speaker,first_seen,last_seen) VALUES(?,?,?,?,?,?,?)",
-                    (self.game_id(game), key(de), de, ru, speaker, ts, ts)).lastrowid
+                    "INSERT INTO dialogs(game_id,norm,de,ru,speaker,kind,first_seen,last_seen) VALUES(?,?,?,?,?,?,?,?)",
+                    (self.game_id(game), key(de), de, ru, speaker, kind_for(speaker), ts, ts)).lastrowid
             else:
                 self.db.execute("UPDATE dialogs SET times_seen=times_seen+1, last_seen=?, "
                                 "ru=CASE WHEN ru='' THEN ? ELSE ru END WHERE id=?", (ts, ru, did))   # a model installed since
@@ -253,6 +270,12 @@ class Notebook:
                                 (lid, did, cand.surface, ts))
                 self.db.execute("INSERT OR IGNORE INTO cards(lemma_id) VALUES(?)", (lid,))
         return did, is_new
+
+    def speakers(self, game: str) -> frozenset[str]:
+        """Names on the name plates seen in this game so far (the player's answers excluded): these are people, not words."""
+        rows = self.db.execute("SELECT DISTINCT d.speaker FROM dialogs d JOIN games g ON g.id=d.game_id "
+                               "WHERE g.name=? AND d.kind='speech'", (game,))
+        return frozenset(r[0] for r in rows)
 
     # --- vocabulary management (B13) --------------------------------------
     def known_lemmas(self) -> set[str]:

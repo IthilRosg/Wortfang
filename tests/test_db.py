@@ -124,3 +124,50 @@ def test_half_typed_line_and_its_full_text_are_one_dialog():
     c, new_c = nb.add_dialog("Heartopia", part, "", [])           # the partial seen again later: still one row
     assert (c, new_c) == (a, False)
     assert nb.db.execute("SELECT de FROM dialogs").fetchall() == [(full,)]
+
+
+def kinds(nb):
+    return dict(nb.db.execute("SELECT de, kind FROM dialogs").fetchall())
+
+
+def test_kind_follows_the_speaker():
+    nb = Notebook(":memory:")
+    nb.add_dialog("PP", "Ich wollte dir gerade die Werkbank zeigen.", "", [], "Mobai")
+    nb.add_dialog("PP", "Hast du kurz Zeit?", "", [], "Игрок")
+    nb.add_dialog("PP", "Was für ein Fang! Du hast zum ersten Mal einen Fisch geangelt.", "", [])
+    assert set(kinds(nb).values()) == {"speech", "answer", "system"}
+    assert kinds(nb)["Hast du kurz Zeit?"] == "answer"
+
+
+def test_a_line_caught_without_its_name_plate_becomes_speech_once_the_name_is_seen():
+    full = "Ach, egal! Während ich Obst pflücke, düse ich einfach in der Gegend herum."
+    nb = Notebook(":memory:")
+    nb.add_dialog("PP", full[:50], "", [])
+    assert set(kinds(nb).values()) == {"system"}
+    nb.add_dialog("PP", full, "", [], "Mors")
+    assert kinds(nb) == {full: "speech"}
+
+
+def test_speakers_are_the_names_on_plates_and_not_the_player():
+    nb = Notebook(":memory:")
+    nb.add_dialog("PP", "Willkommen, mein Freund, schön dich zu sehen.", "", [], "Glenn")
+    nb.add_dialog("PP", "Ich komme ein andermal wieder.", "", [], "Игрок")
+    nb.add_dialog("PP", "Außenbereich auf dem Planeten", "", [])
+    nb.add_dialog("Other", "Guten Morgen, wie geht es dir heute?", "", [], "Anna")
+    assert nb.speakers("PP") == frozenset({"Glenn"})
+
+
+def test_migration_to_v5_sorts_old_rows_by_their_speaker(tmp_path):
+    p = tmp_path / "v4.db"
+    nb = Notebook(p)
+    nb.add_dialog("PP", "Hast du kurz Zeit?", "", [], "Игрок")
+    nb.add_dialog("PP", "Ich wollte dir gerade die Werkbank zeigen.", "", [], "Mobai")
+    nb.add_dialog("PP", "Neues Ökohaus freigeschaltet und bereit", "", [])
+    nb.db.execute("ALTER TABLE dialogs DROP COLUMN kind")          # the shape of a v4 file
+    nb.db.execute("PRAGMA user_version=4")
+    nb.db.commit(); nb.close()
+    nb = Notebook(p)
+    assert nb.db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert dict(nb.db.execute("SELECT speaker, kind FROM dialogs").fetchall()) == {
+        "Игрок": "answer", "Mobai": "speech", "": "system"}
+    nb.close()

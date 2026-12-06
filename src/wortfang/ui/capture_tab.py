@@ -85,6 +85,7 @@ class CaptureTab(ttk.Frame):
         self.log.tag_configure("who", foreground="#777777")
         self.log.tag_configure("ru", foreground="#2f6f4f")
         self.log.tag_configure("seen", foreground="#999999")
+        self.log.tag_configure("sys", foreground="#8a8a8a", font=("Segoe UI", 10, "italic"))   # toasts, subtitles, menu text
 
         # --- settings ---
         opts = ttk.LabelFrame(self, text="Настройки", padding=8)
@@ -201,11 +202,12 @@ class CaptureTab(ttk.Frame):
 
     def _event(self, e: Event) -> None:
         self.log.configure(state="normal")
-        who = f"{e.speaker}: " if e.speaker else ""
+        system = e.kind == "system"
+        who = f"{e.speaker}: " if e.speaker else "[система] "
         self.log.insert("end", who, ("who",))
-        self.log.insert("end", e.de + ("\n" if not e.ru else "\n"), () if e.is_new else ("seen",))
+        self.log.insert("end", e.de + "\n", ("sys",) if system else () if e.is_new else ("seen",))
         if e.ru:
-            self.log.insert("end", e.ru + "\n", ("ru",))
+            self.log.insert("end", e.ru + "\n", ("sys",) if system else ("ru",))
         self.log.insert("end", "\n")
         self.log.see("end")
         self.log.configure(state="disabled")

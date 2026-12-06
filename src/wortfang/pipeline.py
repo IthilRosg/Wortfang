@@ -21,9 +21,10 @@ from .analyze import analyze
 from .bubble import Plate
 from .buttons import Buttons
 from .capture import Source
-from .db import Notebook
+from .db import PLAYER, Notebook, kind_for
 from .dedupe import Stabilizer, related
 from .dictionary import Dictionary
+from . import polish
 from .enrich import enrich
 from .frames import StillDetector, is_blank, to_gray_small
 from .ocr import Engine, read_dialog
@@ -34,7 +35,6 @@ from .translate import Translator
 
 log = logging.getLogger(__name__)
 
-PLAYER = "Игрок"        # speaker label of the answer buttons offered to the player
 MAX_STALE = 5           # re-reads allowed when the picture changed during OCR (then take what we have)
 HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
 RECHECK_DELAY = 1.5     # a line that ends mid-sentence is read once more after this long (the typing may have paused)
@@ -63,6 +63,7 @@ class Event:
     de: str
     ru: str
     words: tuple[str, ...]
+    kind: str = "speech"       # speech | answer | system (see `db.kind_for`)
 
 
 @dataclass
@@ -416,12 +417,13 @@ class Pipeline:
 
     def _record(self, line: str, speaker: str) -> Event:
         known = self.notebook.known_lemmas()
-        res = analyze(line, speaker=speaker or None, known=known, names=self.names)
+        names = self.names | self.notebook.speakers(self.game)
+        res = analyze(line, speaker=speaker or None, known=known, names=names)
         entries = [enrich(c, self.dictionary, self.translator) for c in res.candidates]
         ru = ""
         if self.translator is not None:
             try:
-                ru = self.translator.translate(line)
+                ru = polish.translate_line(self.translator, line, names)
             except Exception:
                 log.exception("translation failed; storing the line without it")
         did, is_new = self.notebook.add_dialog(
@@ -431,7 +433,7 @@ class Pipeline:
         self.status.last_dialog_at = self.clock()
         self._idle_warned = False
         log.info("dialogue %s (%d chars, %d words, new=%s)", did, len(line), len(entries), is_new)
-        ev = Event(did, is_new, speaker, line, ru, tuple(e.candidate.display for e in entries))
+        ev = Event(did, is_new, speaker, line, ru, tuple(e.candidate.display for e in entries), kind_for(speaker))
         if self.on_event:
             self.on_event(ev)
         return ev
