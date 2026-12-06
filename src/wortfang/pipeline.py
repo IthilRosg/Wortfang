@@ -214,6 +214,8 @@ class Pipeline:
                 self._release_held(None)           # the bubble is gone: the line held back was the last one
                 self._cued = None
                 self._repeats, self._last_key = 0, ""
+                if self.choices:
+                    self._stab.forget()            # the answers were closed: the same ones again are a new question
             self.still.reset()                     # a new picture: compare with nothing from before the change
         if self._gated and not bubble and not forced:
             self._set("watching", "")              # no bubble and no subtitles: nothing to read, so no OCR at all
@@ -290,6 +292,20 @@ class Pipeline:
             out[a:b, c:d] = gray[a:b, c:d]
         return out, True
 
+    def _plates_crop(self, crop: np.ndarray) -> np.ndarray:
+        """Only the part of the answer area that holds the plates (a little margin around): next to a big character the
+        detector, which shrinks a wide crop, misses the tiny letters of a one-word button ("Ja."); on the plate itself
+        they read at once. Looked for afresh (the cached ones may be from before the last button popped up); none
+        found: the whole area."""
+        plates = self.buttons.find(crop) if self.buttons is not None else []
+        if not plates:
+            return crop
+        h, w = crop.shape[:2]
+        pad = max(8, int(0.03 * h))
+        x0, y0 = max(0, min(p[0] for p in plates) - pad), max(0, min(p[1] for p in plates) - pad)
+        x1, y1 = min(w, max(p[2] for p in plates) + pad), min(h, max(p[3] for p in plates) + pad)
+        return crop[y0:y1, x0:x1] if x1 > x0 and y1 > y0 else crop
+
     def _changed_since(self, thumb: np.ndarray) -> bool:
         snap = self.source.latest()
         if snap is None:
@@ -314,7 +330,8 @@ class Pipeline:
     def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool, final: bool = False) -> Event | None:
         if self._inflight is None:
             self._set("reading")
-            self._inflight = self._pool.submit(functools.partial(read_dialog, answers=self.choices), self.engine, crop)
+            self._inflight = self._pool.submit(functools.partial(read_dialog, answers=self.choices), self.engine,
+                                               self._plates_crop(crop) if self.choices else crop)
             self._inflight_ctx = (thumb, forced, final)
             wait = self.ocr_timeout
         elif not self._inflight.done():
@@ -348,16 +365,18 @@ class Pipeline:
             self._miss()
             return self._store() if self._queue else None
         speaker = reading.speaker
+        names = self.names | self.notebook.speakers(self.game)
         if self.choices:
             speaker = PLAYER
             options = [o for o in (repair_text(clean(x)) for x in reading.text.split("\n"))
-                       if assess(o, confidence=reading.conf, min_confidence=self.min_confidence).ok]
+                       if assess(o, confidence=reading.conf, min_confidence=self.min_confidence, names=names,
+                                 choice=True).ok]
             text = "\n".join(options)              # a button that is no German sentence is left out, the rest stays
-            q = (assess(" ".join(options), confidence=reading.conf, min_confidence=self.min_confidence) if options
-                 else Quality(0, 0, 0.0, False, "no answers"))
+            q = (Quality(0, 0, 0.0, True) if options else Quality(0, 0, 0.0, False, "no answers"))
         else:
             text = repair_text(clean(reading.text))
-            q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence)
+            q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence, names=names,
+                       plated=bool(speaker))
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
             self._stale += 1                  # the line was still being typed while OCR ran: wait and read again
             # no back-off here: dialogue is on screen, so waiting longer only loses lines (live run: 6 -> 24 s)
@@ -389,7 +408,7 @@ class Pipeline:
         else:
             self._repeats, self._last_key = 0, k
         self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._repeats)
-        line = text if forced else self._stab.feed(text, speaker)
+        line = text if forced else self._stab.feed(text, speaker, choice=self.choices)
         if line:
             self._enqueue(text if self.choices else line, speaker)      # (the stabiliser flattens the line breaks)
         return self._store() if self._queue else None
@@ -405,7 +424,7 @@ class Pipeline:
         held, self._held = self._held, None
         if held is None or (text is not None and related(held[0], text)):
             return
-        line = self._stab.feed(held[0], held[1])
+        line = self._stab.feed(held[0], held[1], choice=self.choices)
         if line:
             self._enqueue(held[0] if self.choices else line, held[1])
 

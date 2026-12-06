@@ -52,3 +52,13 @@ def test_stabilizer_resets_on_garbage_and_new_line():
     assert s.feed(LINE) is None               # count restarted
     assert s.feed("Das ist ein ganz anderer Satz.") is None
     assert s.feed("Das ist ein ganz anderer Satz.") == "Das ist ein ganz anderer Satz."
+
+
+def test_a_closed_answer_set_shown_again_is_a_new_appearance():
+    s = Stabilizer(confirmations=1)
+    asked = "Ja, das passt. Nein."
+    assert s.feed(asked, "Игрок", choice=True) == asked
+    assert s.feed(asked, "Игрок", choice=True) is None        # still on screen: a re-read
+    s.forget()                                                # the plates went away
+    assert s.feed(asked, "Игрок", choice=True) == asked
+    assert s.feed("Ja.", "Игрок", choice=True) == "Ja."       # one short word is a line of its own for a button

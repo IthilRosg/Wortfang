@@ -68,9 +68,16 @@ class Stabilizer:
     def reset(self) -> None:
         self.last, self.count = "", 0
 
-    def feed(self, raw: str, speaker: str = "") -> str | None:
+    def forget(self) -> None:
+        """The thing on screen is gone: the same words next time are a new appearance, not a re-read."""
+        self.reset()
+        self.emitted = self.emitted_speaker = ""
+
+    def feed(self, raw: str, speaker: str = "", *, choice: bool = False) -> str | None:
+        """`speaker`: a line under a name plate may be a single short word ("Ja."); `choice`: the answer buttons, each
+        of them was judged on its own already."""
         line = clean(raw)
-        if not assess(line).ok:
+        if not assess(line, plated=bool(speaker), choice=choice).ok:
             self.reset()
             return None
         if self.last and related(self.last, line) and not grows(self.last, line):

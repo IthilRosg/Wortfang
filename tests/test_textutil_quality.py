@@ -51,3 +51,29 @@ def test_glued_words_are_split_only_when_both_halves_are_words():
     assert repair_text("Probleme in derStadt hast") == "Probleme in der Stadt hast"
     for keep in ("McDonald", "iPhone", "YouTube", "Wortfang", "Heartopia"):
         assert repair_text(keep) == keep
+
+
+def test_names_and_interjections_do_not_count_against_the_language():
+    line = "Ui! Hallo, IthilRosg."              # "Ui" is rare, the player's name is made up (a capital inside)
+    assert assess(line).ok and assess(line).known_ratio == 1.0
+    assert assess("Hoho, Mobai wartet auf dich.", names={"Mobai"}).ok
+    assert assess("Mobai Tisch Hallo.", names={"mobai"}).known_ratio == 1.0
+    assert not assess("Xqzv Plmk Wrtz.", names={"Mobai"}).ok            # names only excuse names
+
+
+def test_a_line_under_a_name_plate_may_be_one_short_word():
+    assert not assess("Ja.", confidence=0.99).ok                       # alone on screen it is a HUD scrap
+    assert assess("Ja.", confidence=0.99, plated=True).ok
+    assert assess("Hm?", confidence=0.99, plated=True).ok
+    assert not assess("Ja.", confidence=0.6, plated=True).ok           # ...but the reading has to be sure
+    assert not assess("Menü", confidence=0.99, plated=True).ok         # no sentence end: still a label
+    assert not assess("l", confidence=0.99, plated=True).ok
+
+
+def test_an_answer_button_may_be_a_lone_noun_or_a_short_word():
+    assert assess("Standspiegel", confidence=0.99, choice=True).ok
+    assert assess("Ja.", confidence=0.99, choice=True).ok
+    assert assess("Nein.", confidence=0.99, choice=True).ok
+    assert not assess("Standspiegel", confidence=0.5, choice=True).ok
+    assert not assess("Ill il", confidence=0.99, choice=True).ok       # glyph noise stays out
+    assert not assess("Standspiegel", confidence=0.99).ok              # a body line is judged as before

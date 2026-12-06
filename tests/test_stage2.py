@@ -408,3 +408,13 @@ def test_repeated_text_over_a_moving_scene_backs_off():
         p.source.image = noise(500 + i)             # scene keeps moving, the HUD text never changes
         step(p, 1.0)
     assert p.still.max_wait > base and p.engine.calls < 25 and p.status.recorded == 1
+
+
+def test_quote_marks_in_the_corner_are_not_the_speaker():
+    lines = [L("●", .62, (1000, 2, 1030, 22)), L("Glenn", .99, (20, 5, 100, 25)), L(BODY, .98, (0, 40, 400, 60)),
+             L("4", .5, (390, 30, 399, 38))]
+    from wortfang.ocr import _glyph
+    kept = [l for l in lines if not _glyph(l)]
+    assert split_speaker(kept)[0] == "Glenn"
+    assert [l.text for l in kept] == ["Glenn", BODY]
+    assert not _glyph(L("5 €", .9, (0, 0, 10, 10))) and not _glyph(L("Ja", .9, (0, 0, 10, 10)))

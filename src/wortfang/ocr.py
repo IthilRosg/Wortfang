@@ -101,6 +101,13 @@ def _junk(l: Line, size: tuple[int, int]) -> bool:
     return l.conf < JUNK_CONF or (x0 <= cx <= x1 and cy >= y0)
 
 
+def _glyph(l: Line) -> bool:
+    """One or two characters with no letter among them ("●", "4", "“"): the grey quote marks in the corner of the
+    bubble, not dialogue. Left in, such a line sorts above the text and is taken for the speaker's name."""
+    t = l.text.strip()
+    return len(t) <= 2 and not any(c.isalpha() for c in t)
+
+
 def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
     """The name plate is a short, punctuation-free line above the text and narrower than it."""
     if len(lines) < 2:
@@ -186,7 +193,7 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
     for scale in scales:
         seen = _resize(img, scale)
         lines = [l for l in map(_scrub, engine.read(seen))
-                 if l.text and not _junk(l, (seen.shape[1], seen.shape[0]))]
+                 if l.text and not _junk(l, (seen.shape[1], seen.shape[0])) and (answers or not _glyph(l))]
         if answers:
             lines = [l for l in lines if _on_dark(img, l.box, scale)]
         if not lines and scale == scales[0]:
