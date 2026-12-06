@@ -148,7 +148,7 @@ def _resize(img: np.ndarray, scale: float) -> np.ndarray:
 
 
 def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
-                scales: tuple[float, ...] = (1.0, 1.5, 0.75, 2.0), answers: bool = False) -> Reading | None:
+                scales: tuple[float, ...] = (1.0, 1.5), answers: bool = False) -> Reading | None:
     """Read the dialogue crop; None if nothing legible was found.
 
     With `answers` the crop is the area of the player's answer buttons: only text on dark plates counts, there is
@@ -163,8 +163,8 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
         score = _score(lines)
         if best is None or score > best[0]:
             best = (score, lines, scale)
-        if lines and min(l.conf for l in lines) >= good and score >= good * 0.9:
-            break
+        if lines and min(l.conf for l in (lines if answers else split_speaker(lines)[1]) or lines) >= good and score >= good * 0.9:
+            break                             # the text itself is sure (a doubtful name plate alone is no reason for a second pass)
     if best is None or not best[1]:
         return None
     _, lines, scale = best

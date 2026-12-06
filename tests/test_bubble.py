@@ -9,13 +9,28 @@ from wortfang.bubble import CREAM, plate_for
 CREAM_RGB = (245, 235, 205)
 
 
+def backdrop(seed: int) -> np.ndarray:
+    """A busy scene that changes with the seed: coloured patches 24 px wide (grass and fur have no letter-like edges)."""
+    cells = np.random.default_rng(seed).integers(0, 220, (13, 17, 3), dtype=np.uint8)
+    return np.kron(cells, np.ones((24, 24, 1), np.uint8))[:300, :400].copy()
+
+
 def scene(seed: int, bubble: bool = True, text: int = 0) -> np.ndarray:
     """Busy background on the 400x300 test picture; a cream bubble over the dialogue box (crop x 64..336, y 225..297)."""
-    img = noise(seed)
+    img = backdrop(seed)
     if bubble:
         img[232:290, 80:320] = CREAM_RGB
         img[250:262, 100:100 + 20 * text] = (90, 60, 40)        # the typed text: `text` blocks of dark brown
     return img
+
+
+class MovingSubs(Src):
+    def __init__(self):
+        super().__init__(subtitles(1))
+
+    def latest(self):
+        self.image = subtitles(self.seq + 2)
+        return super().latest()
 
 
 class Moving(Src):
@@ -36,6 +51,39 @@ def crop(img):
 def test_a_bubble_is_found_and_the_plain_scene_is_not():
     assert CREAM.thumb(crop(scene(1)))[1]
     assert not CREAM.thumb(crop(scene(1, bubble=False)))[1]
+
+
+def subtitles(seed: int = 1) -> np.ndarray:
+    """No bubble: a line of white letters (bars 2 px wide) straight on the scene, low in the dialogue box."""
+    img = backdrop(seed)
+    for x in range(90, 310, 5):
+        img[270:282, x:x + 2] = 255
+        img[270:282, x + 2:x + 3] = 0
+    return img
+
+
+def test_cut_scene_subtitles_count_as_something_to_read_a_bare_scene_does_not():
+    _, found = CREAM.thumb(crop(subtitles()))
+    assert found
+    assert not CREAM.thumb(crop(scene(1, bubble=False)))[1]
+
+
+def test_subtitles_are_judged_by_the_text_rows_not_the_moving_scene_behind():
+    a, b = (CREAM.thumb(crop(subtitles(s)))[0] for s in (1, 2))
+    assert int((np.abs(a - b) > 40).sum()) < 6
+
+
+def test_a_bare_scene_is_never_read_and_costs_no_ocr():
+    p = make(src=Moving(bubble=False), plate=CREAM)
+    for _ in range(80):
+        step(p)
+    assert p.engine.calls == 0 and p.status.recorded == 0
+
+
+def test_subtitles_over_a_moving_scene_are_read_and_recorded():
+    p = make(src=MovingSubs(), plate=CREAM)
+    got = [ev for ev in (step(p) for _ in range(5)) if ev]
+    assert got and got[0].is_new and p.engine.calls == 1
 
 
 def test_the_scene_behind_the_bubble_does_not_change_the_thumbnail():
@@ -76,15 +124,13 @@ class Maybe(Eng):
         return [] if self.empty else super().read(img)
 
 
-def test_a_bubble_appearing_cancels_the_idle_back_off():
+def test_a_bubble_appearing_after_a_bare_scene_is_read_within_a_few_seconds():
     eng = Maybe()
     src = Moving(bubble=False)
     p = make(src=src, eng=eng, plate=CREAM)
-    eng.empty = True
-    for _ in range(12):                                           # nothing but scene: reads get rarer and rarer
+    for _ in range(12):                                           # nothing but scene: no reading at all
         step(p)
-    assert p.still.max_wait > p._base_wait
-    eng.empty = False
+    assert eng.calls == 0
     src.kw = {"bubble": True}
     got = [ev for ev in (step(p) for _ in range(4)) if ev]
     assert got and got[0].de                                      # read within a few seconds, not after a minute

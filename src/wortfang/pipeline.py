@@ -19,6 +19,7 @@ import numpy as np
 
 from .analyze import analyze
 from .bubble import Plate
+from .buttons import Buttons
 from .capture import Source
 from .db import Notebook
 from .dedupe import Stabilizer, related
@@ -38,6 +39,7 @@ MAX_STALE = 5           # re-reads allowed when the picture changed during OCR (
 HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
 RECHECK_DELAY = 1.5     # a line that ends mid-sentence is read once more after this long (the typing may have paused)
 SENTENCE_END = ".!?…\"“”»«)"
+BUTTON_LOOK = 0.5       # seconds between two looks for answer plates (the shape test is the dearest part of a look)
 MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
@@ -83,6 +85,7 @@ class Pipeline:
     answers: Region | None = None      # where the player's answer buttons show up: a second look with its own settle detector
     choices: bool = False              # this pipeline reads the answer buttons (set for the second look only)
     plate: Plate | None = None         # the colour of the speech bubble: settle is judged inside it, a moving scene is ignored
+    buttons: Buttons | None = None     # the answer plates (second look only): no plate on screen, no reading
 
     def __post_init__(self) -> None:
         self.status = Status()
@@ -92,7 +95,9 @@ class Pipeline:
                 source=self.source, engine=self.engine, notebook=self.notebook, game=self.game, region=self.answers,
                 dictionary=self.dictionary, translator=self.translator, names=self.names, client=self.client,
                 clock=self.clock, ocr_timeout=self.ocr_timeout, idle_warn=float("inf"),
-                min_confidence=self.min_confidence, choices=True, on_event=self._answer_event)
+                min_confidence=self.min_confidence, choices=True, buttons=self.buttons, on_event=self._answer_event)
+        if not self.choices:
+            self.buttons = None                    # answer plates are the second look's business, the dialogue has its bubble
         self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
         self._inflight: Future | None = None
@@ -113,6 +118,9 @@ class Pipeline:
         self._rechecked = ""    # key of the unfinished line already read a second time
         self._bubble = False    # a speech bubble was on screen at the last look (only with a plate)
         self._cued: np.ndarray | None = None    # the bubble's picture when the "next" arrow last triggered a read
+        self._gated = self.plate is not None or self.buttons is not None   # something must be on screen before we read
+        self._plates: list[tuple[int, int, int, int]] = []   # answer plates found at the last button look (crop pixels)
+        self._plates_at = -1e9
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def _answer_event(self, ev: Event) -> None:
@@ -189,7 +197,7 @@ class Pipeline:
         crop = self.region.crop(img)
         thumb, bubble = self._thumb(crop)
         forced, self._force = self._force, False
-        if self.plate is not None and bubble != self._bubble:
+        if self._gated and bubble != self._bubble:
             self._bubble = bubble
             if bubble:
                 self._misses = 0                   # a bubble came: read soon, whatever the idle back-off says
@@ -198,6 +206,11 @@ class Pipeline:
                 self._release_held(None)           # the bubble is gone: the line held back was the last one
                 self._cued = None
                 self._repeats, self._last_key = 0, ""
+            self.still.reset()                     # a new picture: compare with nothing from before the change
+        if self._gated and not bubble and not forced:
+            self._set("watching", "")              # no bubble and no subtitles: nothing to read, so no OCR at all
+            self._watchdog(now)
+            return None
         if forced:
             self.still.update(thumb, now)          # keep the reference picture current, but do not wait for it to settle
             self.still.consume()
@@ -229,9 +242,27 @@ class Pipeline:
 
     def _thumb(self, crop: np.ndarray) -> tuple[np.ndarray, bool]:
         """The picture the settle detector compares: only the bubble's inside when the game has one."""
+        if self.buttons is not None:
+            return self._plates_thumb(crop)
         if self.plate is None:
             return to_gray_small(crop), False
         return self.plate.thumb(crop)
+
+    def _plates_thumb(self, crop: np.ndarray) -> tuple[np.ndarray, bool]:
+        """Answer plates: found by shape every so often (that costs a little), the thumbnail shows only their inside."""
+        now = self.clock()
+        if now - self._plates_at >= BUTTON_LOOK:
+            self._plates, self._plates_at = self.buttons.find(crop), now
+        gray = to_gray_small(crop)
+        if not self._plates:
+            return gray, False
+        h, w = crop.shape[:2]
+        out = np.zeros_like(gray)
+        for x0, y0, x1, y1 in self._plates:
+            a, b = y0 * gray.shape[0] // h, -(-y1 * gray.shape[0] // h)
+            c, d = x0 * gray.shape[1] // w, -(-x1 * gray.shape[1] // w)
+            out[a:b, c:d] = gray[a:b, c:d]
+        return out, True
 
     def _changed_since(self, thumb: np.ndarray) -> bool:
         snap = self.source.latest()

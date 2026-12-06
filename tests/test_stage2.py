@@ -120,9 +120,10 @@ class Ladder:
 
 
 def test_read_dialog_walks_the_scale_ladder():
-    eng = Ladder(good_at=3)
+    eng = Ladder(good_at=2)
     r = read_dialog(eng, noise(1, 200, 100))
-    assert r.text == BODY and r.scale == 0.75 and eng.widths == [200, 300, 150]
+    assert r.text == BODY and r.scale == 1.5 and eng.widths == [200, 300]       # one retry, no longer a ladder of four
+    assert read_dialog(Ladder(good_at=3), noise(1, 200, 100)).scale in (1.0, 1.5)
     first = Ladder(good_at=1)
     assert read_dialog(first, noise(1, 200, 100)).scale == 1.0 and len(first.widths) == 1
     assert read_dialog(type("E", (), {"read": lambda s, i: []})(), noise(1)) is None

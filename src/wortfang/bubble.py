@@ -35,6 +35,9 @@ class Plate:
     close: int = 3             # cells: fills the holes the letters make
     inner: int = 3             # cells kept clear of the edge: the rim flickers when the scene behind moves
     cue_pixels: int = 10       # arrow pixels (in the every-second-pixel sample) that count as "the arrow is on"
+    band: tuple[float, float] = (0.50, 0.90)   # where cut-scene subtitles sit in the crop (share of its height)
+    edge: int = 55             # a letter edge: this much brighter or darker than the pixel three to the left
+    caption_share: float = 0.30  # share of a text row that must be edge for the six densest rows to read as subtitles
 
     def mask(self, img: np.ndarray) -> np.ndarray:
         """Plate-coloured pixels (cream: warm white, a little redder than blue). `img` is RGB."""
@@ -51,13 +54,47 @@ class Plate:
         yellow = (r > 245) & (g > 222) & (g < 245) & (b > 100) & (b < 140)
         return int(yellow.sum()) >= self.cue_pixels
 
+    def caption(self, img: np.ndarray) -> np.ndarray | None:
+        """Cut-scene subtitles: white letters straight on the scene, no bubble. They are told from a busy scene by their
+        edges: a line of text is a few rows with letter edges across a wide stretch, grass or fur is not.
+        Returns a thumbnail of just the text's extent (the scene behind keeps moving and must not count), or None."""
+        h = img.shape[0]
+        y0, y1 = int(h * self.band[0]), int(h * self.band[1])
+        if y1 - y0 < 12:
+            return None
+        g = np.asarray(Image.fromarray(img[y0:y1]).convert("L"), dtype=np.int16)
+        e = np.zeros(g.shape, np.uint8)
+        e[:, 3:] = np.abs(g[:, 3:] - g[:, :-3]) > self.edge
+        d = np.asarray(Image.fromarray(e * 255).resize((80, 40), Image.Resampling.BOX), dtype=np.float32) / 255
+        on = d >= 0.15
+        rows = np.convolve(on.mean(axis=1), np.ones(6) / 6, mode="valid")
+        top = int(rows.argmax())
+        if rows[top] < self.caption_share:
+            return None
+        near = np.apply_along_axis(lambda r: np.convolve(r, np.ones(5) / 5, mode="same"), 1, on.astype(np.float32))
+        on = on & (near >= 0.5)                                            # letters come in runs, a patch border is alone
+        rows_on = on[max(0, top - 2):top + 8]
+        cols = np.convolve(rows_on.sum(axis=0), np.ones(3), mode="same") >= 4
+        if not cols.any():
+            return None
+        xs = np.flatnonzero(cols)
+        out = np.zeros((SMALL[1], SMALL[0]), np.int16)
+        a, b = int(SMALL[1] * self.band[0]), int(SMALL[1] * self.band[1])
+        q = 10                                                     # coarse steps: a flickering edge must not move the box
+        c0, c1 = int(xs[0]) // q * q, -(-(int(xs[-1]) + 1) // q) * q
+        r0 = a + int((b - a) * (max(0, top - 2) // 4 * 4) / 40)
+        r1 = a + int((b - a) * min(40, (top + 8) // 4 * 4 + 4) / 40)
+        out[r0:r1, c0 * SMALL[0] // 80:c1 * SMALL[0] // 80] = 200  # where the text is, not what the scene does
+        return out
+
     def thumb(self, img: np.ndarray) -> tuple[np.ndarray, bool]:
         """Grey thumbnail (same size as `frames.to_gray_small`) with everything outside the plate set to 0,
-        and whether a bubble is there. Without a bubble the plain thumbnail comes back."""
+        and whether a bubble (or subtitles) is there. Without either the plain thumbnail comes back."""
         gray = np.asarray(Image.fromarray(img).convert("L").resize(SMALL, Image.Resampling.BOX), dtype=np.int16)
         m = self.mask(img)
         if m.size == 0 or float(m.mean()) < self.present:
-            return gray, False
+            cap = self.caption(img)
+            return (gray, False) if cap is None else (cap, True)
         cells = np.asarray(Image.fromarray(m.astype(np.uint8) * 255).resize(SMALL, Image.Resampling.BOX),
                            dtype=np.float32) >= 255 * self.cell_share
         closed = ~_dilate(~_dilate(cells, self.close), self.close)
