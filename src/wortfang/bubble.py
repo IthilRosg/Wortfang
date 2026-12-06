@@ -34,12 +34,22 @@ class Plate:
     cell_share: float = 0.25   # a thumbnail cell belongs to the plate when this much of it is plate colour
     close: int = 3             # cells: fills the holes the letters make
     inner: int = 3             # cells kept clear of the edge: the rim flickers when the scene behind moves
+    cue_pixels: int = 10       # arrow pixels (in the every-second-pixel sample) that count as "the arrow is on"
 
     def mask(self, img: np.ndarray) -> np.ndarray:
         """Plate-coloured pixels (cream: warm white, a little redder than blue). `img` is RGB."""
         a = img[::2, ::2].astype(np.int16)          # every second pixel is plenty for a share and a mask
         r, g, b = a[..., 0], a[..., 1], a[..., 2]
         return (r > 235) & (g > 225) & (b > 190) & (b < 240) & (r - b > 12) & (r - b < 55)
+
+    def cue(self, img: np.ndarray) -> bool:
+        """The yellow "next" arrow that blinks at the bottom of the bubble once the text is fully typed.
+        Looked for in the lower middle of the crop only, and in its exact colour, so the scene cannot fake it."""
+        h, w = img.shape[:2]
+        a = img[int(h * 0.7):, int(w * 0.3):int(w * 0.7):2].astype(np.int16)[::2]
+        r, g, b = a[..., 0], a[..., 1], a[..., 2]
+        yellow = (r > 245) & (g > 222) & (g < 245) & (b > 100) & (b < 140)
+        return int(yellow.sum()) >= self.cue_pixels
 
     def thumb(self, img: np.ndarray) -> tuple[np.ndarray, bool]:
         """Grey thumbnail (same size as `frames.to_gray_small`) with everything outside the plate set to 0,

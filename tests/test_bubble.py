@@ -100,3 +100,47 @@ def test_the_line_held_back_is_stored_when_the_bubble_goes():
     src.kw = {"bubble": False}
     got = [ev for ev in (step(p, 0.5) for _ in range(6)) if ev]
     assert len(got) == 1 and p.status.recorded == 1
+
+
+ARROW_RGB = (255, 234, 119)
+
+
+class Typing(Src):
+    """The text of the bubble grows by a block on every look (the picture never settles); `arrow` shows the "next" arrow."""
+    arrow = False
+
+    def __init__(self):
+        super().__init__(scene(1))
+        self.k = 0
+
+    def latest(self):
+        self.k += 0 if self.arrow else 1                          # typing is over once the arrow shows
+        img = scene(1, text=min(self.k, 11))
+        if self.arrow:
+            img[280:287, 195:205] = ARROW_RGB
+        self.image = img
+        return super().latest()
+
+
+def test_the_next_arrow_is_seen_only_in_its_colour_and_place():
+    img = scene(1)
+    assert not CREAM.cue(crop(img))
+    img[280:287, 195:205] = ARROW_RGB
+    assert CREAM.cue(crop(img))
+    other = scene(1)
+    other[280:287, 195:205] = (200, 160, 60)                      # a golden object, not the arrow
+    assert not CREAM.cue(crop(other))
+
+
+def test_a_line_is_read_the_moment_the_arrow_shows_not_after_the_settle_wait():
+    src = Typing()
+    p = make(src=src, plate=CREAM)
+    for _ in range(5):                                            # typing: no settle, no reading
+        step(p, 0.25)
+    assert p.engine.calls == 0
+    src.arrow = True
+    ev = step(p, 0.25)
+    assert ev and ev.is_new and p.engine.calls == 1               # the line is complete: read at once, once
+    for _ in range(3):
+        step(p, 0.25)
+    assert p.engine.calls == 1

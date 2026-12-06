@@ -106,12 +106,13 @@ class Pipeline:
         self._misses = 0        # consecutive reads that found no dialogue
         self._stale = 0         # consecutive reads dropped because the picture kept changing
         self._idle_warned = False
-        self._inflight_ctx: tuple[np.ndarray, bool] | None = None
+        self._inflight_ctx: tuple[np.ndarray, bool, bool] | None = None
         self._queue: list[tuple[str, str]] = []      # lines let through but not stored yet (a database hiccup keeps them)
         self._held: tuple[str, str] | None = None    # a settled line the player clicked past while OCR was running
         self._held_at = 0.0
         self._rechecked = ""    # key of the unfinished line already read a second time
         self._bubble = False    # a speech bubble was on screen at the last look (only with a plate)
+        self._cued: np.ndarray | None = None    # the bubble's picture when the "next" arrow last triggered a read
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def _answer_event(self, ev: Event) -> None:
@@ -195,16 +196,31 @@ class Pipeline:
                 self.still.max_wait = self._base_wait
             else:
                 self._release_held(None)           # the bubble is gone: the line held back was the last one
+                self._cued = None
                 self._repeats, self._last_key = 0, ""
         if forced:
             self.still.update(thumb, now)          # keep the reference picture current, but do not wait for it to settle
             self.still.consume()
             return self._read(crop, thumb, now, True)
-        if not self.still.update(thumb, now):
+        settled = self.still.update(thumb, now)
+        if not settled and self._arrow(crop, thumb):
+            self.still.consume()
+            return self._read(crop, thumb, now, False, final=True)
+        if not settled:
             self._set("watching", "")
             self._watchdog(now)
             return None
         return self._read(crop, thumb, now, forced)
+
+    def _arrow(self, crop: np.ndarray, thumb: np.ndarray) -> bool:
+        """True once per line: the bubble's "next" arrow shows, so the typing is over and the player may click any
+        moment (the full line can stay on screen for about a second, less than the settle wait plus a reading)."""
+        if self.plate is None or not self._bubble or not self.plate.cue(crop):
+            return False
+        if self._cued is not None and int((np.abs(thumb - self._cued) > self.still.pixel_delta).sum()) < self.still.min_changed:
+            return False                           # the same line as at the last arrow: it was read already
+        self._cued = thumb
+        return True
 
     def _miss(self) -> None:
         """No dialogue on screen: look less and less often, a moving scene must not keep the OCR busy."""
@@ -238,11 +254,11 @@ class Pipeline:
             self._set("watching", f"Уже {int((now - since) // 60)} мин без новых реплик. "
                                   "Проверьте, что выбрана область диалога")
 
-    def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool) -> Event | None:
+    def _read(self, crop: np.ndarray, thumb: np.ndarray, now: float, forced: bool, final: bool = False) -> Event | None:
         if self._inflight is None:
             self._set("reading")
             self._inflight = self._pool.submit(functools.partial(read_dialog, answers=self.choices), self.engine, crop)
-            self._inflight_ctx = (thumb, forced)
+            self._inflight_ctx = (thumb, forced, final)
             wait = self.ocr_timeout
         elif not self._inflight.done():
             if forced:
@@ -266,7 +282,7 @@ class Pipeline:
             self._inflight = None
             raise
         self._inflight = None
-        thumb, forced = self._inflight_ctx         # the frame this reading belongs to, not the one of this poll
+        thumb, forced, final = self._inflight_ctx         # the frame this reading belongs to, not the one of this poll
         if self._paused:
             return None                            # paused while reading: nothing may be stored after the click
         self._set("watching")
@@ -300,7 +316,7 @@ class Pipeline:
             self._release_held(None)
             self._miss()
             return self._store() if self._queue else None
-        if not (forced or self.choices) and text[-1] not in SENTENCE_END and key(text) != self._rechecked:
+        if not (forced or final or self.choices) and text[-1] not in SENTENCE_END and key(text) != self._rechecked:
             # the sentence stops mid-word: the game may have paused while typing, and a few more letters
             # change too few pixels to wake the detector. Hold the line and look once more.
             self._rechecked = key(text)
