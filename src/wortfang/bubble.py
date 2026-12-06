@@ -38,6 +38,11 @@ class Plate:
     band: tuple[float, float] = (0.50, 0.90)   # where cut-scene subtitles sit in the crop (share of its height)
     edge: int = 55             # a letter edge: this much brighter or darker than the pixel three to the left
     caption_share: float = 0.30  # share of a text row that must be edge for the six densest rows to read as subtitles
+    # Where the "next" arrow blinks and bobs (x from, x to, y from: shares of the crop; it sits at the very bottom).
+    # Kept out of the settle picture: its 6-12 changing cells woke the detector again and again, and every wake-up
+    # was a full OCR of a line that had not changed (live profile: ~11% of a core with a dialogue left open).
+    # The typed text ends well above (lowest line ~0.83 of the height), so nothing a reading needs is hidden.
+    arrow_zone: tuple[float, float, float] | None = (0.40, 0.60, 0.88)
 
     def mask(self, img: np.ndarray) -> np.ndarray:
         """Plate-coloured pixels (cream: warm white, a little redder than blue). `img` is RGB."""
@@ -99,6 +104,9 @@ class Plate:
                            dtype=np.float32) >= 255 * self.cell_share
         closed = ~_dilate(~_dilate(cells, self.close), self.close)
         inside = ~_dilate(~closed, self.inner)
+        if self.arrow_zone is not None:
+            x0, x1, y0 = self.arrow_zone
+            inside[int(SMALL[1] * y0):, int(SMALL[0] * x0):int(SMALL[0] * x1)] = False
         return np.where(inside, gray, 0).astype(np.int16), True
 
 

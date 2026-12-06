@@ -190,3 +190,47 @@ def test_a_line_is_read_the_moment_the_arrow_shows_not_after_the_settle_wait():
     for _ in range(3):
         step(p, 0.25)
     assert p.engine.calls == 1
+
+
+def bubble_with_arrow(on: bool, text: int = 4) -> np.ndarray:
+    """The bubble runs down to the bottom of the crop and the arrow blinks there: yellow, then a dark outline."""
+    img = scene(1, text=text)
+    img[232:297, 80:320] = CREAM_RGB
+    img[250:262, 100:100 + 20 * text] = (90, 60, 40)
+    img[289:296, 195:206] = ARROW_RGB if on else (90, 60, 40)
+    return img
+
+
+def test_the_blinking_arrow_does_not_change_the_settle_picture():
+    from dataclasses import replace
+    on, off = bubble_with_arrow(True), bubble_with_arrow(False)
+    a, b = (CREAM.thumb(crop(x))[0] for x in (on, off))
+    assert int((np.abs(a - b) > 40).sum()) < 6                    # the blink is out of the picture...
+    bare = replace(CREAM, arrow_zone=None)
+    c, d = (bare.thumb(crop(x))[0] for x in (on, off))
+    assert int((np.abs(c - d) > 40).sum()) >= 6                   # ...(and it is the mask that does it)
+    e = CREAM.thumb(crop(bubble_with_arrow(True, text=8)))[0]
+    assert int((np.abs(a - e) > 40).sum()) >= 6                   # typing in the bubble still counts
+
+
+class Blinking(Src):
+    """A finished line with the arrow blinking on every look."""
+    def __init__(self):
+        super().__init__(bubble_with_arrow(True))
+        self.k = 0
+
+    def latest(self):
+        self.k += 1
+        self.image = bubble_with_arrow(self.k % 2 == 0)
+        return super().latest()
+
+
+def test_a_bubble_left_open_is_read_once_not_again_every_max_wait():
+    p = make(src=Blinking(), plate=CREAM)
+    for _ in range(4):
+        step(p, 0.25)
+    calls = p.engine.calls
+    assert calls >= 1
+    for _ in range(400):                                          # 100 s of an unchanged bubble with a blinking arrow
+        step(p, 0.25)
+    assert p.engine.calls == calls
