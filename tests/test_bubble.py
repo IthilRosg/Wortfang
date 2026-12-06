@@ -53,6 +53,14 @@ def test_a_bubble_is_found_and_the_plain_scene_is_not():
     assert not CREAM.thumb(crop(scene(1, bubble=False)))[1]
 
 
+def test_a_cream_menu_panel_off_to_the_side_is_no_bubble():
+    # live 16:9: crafting list and cards are cream too (15-18% of the crop) and were read as lines without a speaker
+    img = backdrop(1)
+    img[226:296, 64:150] = CREAM_RGB                      # 32% of the crop, none of it in the middle columns
+    assert CREAM.mask(crop(img)).mean() > CREAM.present
+    assert not CREAM.thumb(crop(img))[1]
+
+
 def subtitles(seed: int = 1) -> np.ndarray:
     """No bubble: a line of white letters (bars 2 px wide) straight on the scene, low in the dialogue box."""
     img = backdrop(seed)

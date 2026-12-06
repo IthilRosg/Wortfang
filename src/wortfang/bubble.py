@@ -31,7 +31,9 @@ def _dilate(m: np.ndarray, k: int) -> np.ndarray:
 @dataclass(frozen=True)
 class Plate:
     present: float = 0.12      # share of the crop the plate must cover to count as "a bubble is on screen"
-    cell_share: float = 0.25   # a thumbnail cell belongs to the plate when this much of it is plate colour
+    core: float = 0.45         # share of the middle columns (core_cols) the plate must cover: a menu panel is not a cloud
+    core_cols: tuple[float, float] = (0.30, 0.70)
+    cell_share: float = 0.25  # a thumbnail cell belongs to the plate when this much of it is plate colour
     close: int = 3             # cells: fills the holes the letters make
     inner: int = 3             # cells kept clear of the edge: the rim flickers when the scene behind moves
     cue_pixels: int = 10       # arrow pixels (in the every-second-pixel sample) that count as "the arrow is on"
@@ -49,6 +51,13 @@ class Plate:
         a = img[::2, ::2].astype(np.int16)          # every second pixel is plenty for a share and a mask
         r, g, b = a[..., 0], a[..., 1], a[..., 2]
         return (r > 235) & (g > 225) & (b > 190) & (b < 240) & (r - b > 12) & (r - b < 55)
+
+    def _bubble_shaped(self, m: np.ndarray) -> bool:
+        """The cloud fills the middle of the crop. Cream menu panels, cards and the crafting list also pass the plain
+        share test (measured in 16:9: 0.15-0.18 of the crop, a panel on the left or a uniform sprinkle) and were
+        read as lines without a speaker; the middle columns tell them apart (cloud 0.6-0.95, those <= 0.3)."""
+        w = m.shape[1]
+        return float(m[:, int(w * self.core_cols[0]):int(w * self.core_cols[1])].mean()) >= self.core
 
     def cue(self, img: np.ndarray) -> bool:
         """The yellow "next" arrow that blinks at the bottom of the bubble once the text is fully typed.
@@ -97,7 +106,7 @@ class Plate:
         and whether a bubble (or subtitles) is there. Without either the plain thumbnail comes back."""
         gray = np.asarray(Image.fromarray(img).convert("L").resize(SMALL, Image.Resampling.BOX), dtype=np.int16)
         m = self.mask(img)
-        if m.size == 0 or float(m.mean()) < self.present:
+        if m.size == 0 or float(m.mean()) < self.present or not self._bubble_shaped(m):
             cap = self.caption(img)
             return (gray, False) if cap is None else (cap, True)
         cells = np.asarray(Image.fromarray(m.astype(np.uint8) * 255).resize(SMALL, Image.Resampling.BOX),
