@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import capture, paths
+from .bubble import plate_for
 from .hotkeys import Hotkeys
 from .ocr import Engine, RapidEngine, read_dialog
 from .pipeline import Event, Pipeline, Status
@@ -179,6 +180,7 @@ class Capture:
                 source=self._source, engine=self.engine, notebook=notebook, game=game, region=region,
                 dictionary=dictionary, translator=translator,
                 answers=answers_region(window.exe or window.title),
+                plate=plate_for(window.exe or window.title),
                 client=functools.partial(capture.client_box, window.hwnd),
                 on_event=lambda e: self._post("event", e),
                 on_status=lambda s: self._post("status", dataclasses.replace(s)))

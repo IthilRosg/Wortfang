@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .analyze import analyze
+from .bubble import Plate
 from .capture import Source
 from .db import Notebook
 from .dedupe import Stabilizer, related
@@ -81,6 +82,7 @@ class Pipeline:
     on_status: Callable[[Status], None] | None = None
     answers: Region | None = None      # where the player's answer buttons show up: a second look with its own settle detector
     choices: bool = False              # this pipeline reads the answer buttons (set for the second look only)
+    plate: Plate | None = None         # the colour of the speech bubble: settle is judged inside it, a moving scene is ignored
 
     def __post_init__(self) -> None:
         self.status = Status()
@@ -109,6 +111,7 @@ class Pipeline:
         self._held: tuple[str, str] | None = None    # a settled line the player clicked past while OCR was running
         self._held_at = 0.0
         self._rechecked = ""    # key of the unfinished line already read a second time
+        self._bubble = False    # a speech bubble was on screen at the last look (only with a plate)
 
     # --- controls (hotkeys / UI) --------------------------------------------
     def _answer_event(self, ev: Event) -> None:
@@ -183,8 +186,16 @@ class Pipeline:
             return None
         self._blank = 0
         crop = self.region.crop(img)
-        thumb = to_gray_small(crop)
+        thumb, bubble = self._thumb(crop)
         forced, self._force = self._force, False
+        if self.plate is not None and bubble != self._bubble:
+            self._bubble = bubble
+            if bubble:
+                self._misses = 0                   # a bubble came: read soon, whatever the idle back-off says
+                self.still.max_wait = self._base_wait
+            else:
+                self._release_held(None)           # the bubble is gone: the line held back was the last one
+                self._repeats, self._last_key = 0, ""
         if forced:
             self.still.update(thumb, now)          # keep the reference picture current, but do not wait for it to settle
             self.still.consume()
@@ -200,11 +211,17 @@ class Pipeline:
         self._misses += 1
         self.still.max_wait = min(MAX_WAIT_IDLE, self._base_wait * 2 ** self._misses)
 
+    def _thumb(self, crop: np.ndarray) -> tuple[np.ndarray, bool]:
+        """The picture the settle detector compares: only the bubble's inside when the game has one."""
+        if self.plate is None:
+            return to_gray_small(crop), False
+        return self.plate.thumb(crop)
+
     def _changed_since(self, thumb: np.ndarray) -> bool:
         snap = self.source.latest()
         if snap is None:
             return False
-        now_thumb = to_gray_small(self.region.crop(self._client_view(snap.image)))
+        now_thumb = self._thumb(self.region.crop(self._client_view(snap.image)))[0]
         return int((np.abs(now_thumb - thumb) > self.still.pixel_delta).sum()) >= self.still.min_changed
 
     def _client_view(self, img: np.ndarray) -> np.ndarray:

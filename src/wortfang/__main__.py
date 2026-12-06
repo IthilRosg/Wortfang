@@ -50,6 +50,7 @@ def cmd_windows() -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     from . import capture, logsetup
+    from .bubble import plate_for
     from .db import Notebook
     from .dictionary import Dictionary
     from .hotkeys import Hotkeys
@@ -81,6 +82,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     source = capture.WindowCapture(win.hwnd)
     pipe = Pipeline(source=source, engine=RapidEngine(), notebook=Notebook(paths.notebook_path()), game=args.game,
                     region=region, dictionary=dictionary, translator=translator, answers=answers_region(key),
+                    plate=plate_for(key),
                     client=functools.partial(capture.client_box, win.hwnd),
                     on_event=lambda e: print(f"[{'new' if e.is_new else 'seen'}] {e.speaker or '-'}: {e.de}"
                                              + (f"\n      {e.ru}" if e.ru else "")),
