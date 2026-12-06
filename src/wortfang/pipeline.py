@@ -88,6 +88,7 @@ class Pipeline:
     plate: Plate | None = None         # the colour of the speech bubble: settle is judged inside it, a moving scene is ignored
     buttons: Buttons | None = None     # the answer plates (second look only): no plate on screen, no reading
     fit: Callable[[float], Region | None] | None = None   # window shape (width/height) -> dialogue area; None: `region` stays as given
+    when: Callable[[], bool] | None = None   # second look only: answer plates count only while this says yes (a speech bubble is up)
 
     def __post_init__(self) -> None:
         self.status = Status()
@@ -99,6 +100,7 @@ class Pipeline:
                 dictionary=self.dictionary, translator=self.translator, names=self.names, client=self.client,
                 clock=self.clock, ocr_timeout=self.ocr_timeout, idle_warn=float("inf"),
                 min_confidence=self.min_confidence, choices=True, buttons=self.buttons, on_event=self._answer_event,
+                when=(lambda: self._bubble) if self.plate is not None else None,
                 still=StillDetector(still_for=ANSWER_STILL))   # a menu may be up for only a second or two: settle sooner
         if not self.choices:
             self.buttons = None                    # answer plates are the second look's business, the dialogue has its bubble
@@ -270,7 +272,11 @@ class Pipeline:
     def _plates_thumb(self, crop: np.ndarray) -> tuple[np.ndarray, bool]:
         """Answer plates: found by shape every so often (that costs a little), the thumbnail shows only their inside."""
         now = self.clock()
-        if now - self._plates_at >= BUTTON_LOOK:
+        if self.when is not None and not self.when():
+            # Answers are only ever offered during a conversation. Dark plates with light text outside one are the
+            # game's other prompts ("F Aufheben", the header of a discovery card): live, 47 of 58 plate frames in 16:9.
+            self._plates, self._plates_at = [], -1e9
+        elif now - self._plates_at >= BUTTON_LOOK:
             self._plates, self._plates_at = self.buttons.find(crop), now
         gray = to_gray_small(crop)
         if not self._plates:

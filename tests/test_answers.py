@@ -125,3 +125,37 @@ def test_an_answer_menu_that_is_up_for_a_second_or_so_is_read_in_time():
     for _ in range(4):                                                # 1.0 s of 0.25 s looks
         step(p, 0.25)
     assert [e.de for e in p.seen if e.speaker == "Игрок"][:1] == ["Klar, machen wir!"]
+
+
+class Plates:
+    """Finds a dark plate wherever it is asked to (the shape test is not what is tested here)."""
+    def __init__(self):
+        self.looks = 0
+
+    def find(self, crop):
+        self.looks += 1
+        return [(0, 0, crop.shape[1], crop.shape[0])]
+
+
+def with_plates(bubble: bool):
+    from test_bubble import scene
+
+    from wortfang.bubble import CREAM
+    img = scene(1, bubble=bubble, text=3)
+    img[90:210, 200:360] = 40
+    plates = Plates()
+    p = make(src=Src(img), eng=Buttons(), answers=ANSWERS, plate=CREAM, buttons=plates, on_event=lambda e: None)
+    seen: list = []
+    p.on_event = seen.append
+    p.seen, p.plates = seen, plates
+    return p
+
+
+def test_dark_plates_count_as_answers_only_while_a_speech_bubble_is_up():
+    # live (16:9): "F Aufheben" and the dark header of a discovery card are plates too: 47 of 58 plate frames were
+    # such prompts, while every real menu (83 + 11 frames) was shown together with a bubble
+    p = with_plates(bubble=False)
+    assert [e for e in run(p, 12) if e.speaker == "Игрок"] == []
+    assert p.plates.looks == 0                      # and nothing is even looked for
+    p = with_plates(bubble=True)
+    assert [e.de for e in run(p, 12) if e.speaker == "Игрок"][:1] == ["Klar, machen wir!"]
