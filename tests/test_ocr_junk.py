@@ -70,3 +70,12 @@ def test_a_sure_junk_shaped_line_elsewhere_stays():
 def test_a_line_that_has_only_just_started_typing_still_has_its_name_plate_split_off():
     r = read(Line("Yunguo", 1.0, (166, 23, 271, 62)), Line("Sie hat mich gebe", 1.0, (168, 73, 420, 101)))
     assert r and r.speaker == "Yunguo" and r.text == "Sie hat mich gebe"
+
+
+def test_chinese_glyphs_are_never_german_a_lone_one_is_dropped_and_a_glued_one_cut_out():
+    # live (16:9): the "next" arrow was read as "一" and ended up in the notebook and the translation
+    r = read(NAME, BODY, Line("一", 0.7, (424, 229, 446, 245)))
+    assert r and r.text == BODY.text
+    r = read(NAME, Line("福 Hallo, wie geht es dir heute?", 0.95, (168, 91, 607, 121)))
+    assert r and r.text == "Hallo, wie geht es dir heute?"
+    assert read(Line("茶", 0.9, (300, 100, 340, 140))) is None

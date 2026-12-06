@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,42 @@ PRESETS = {
 ANSWER_PRESETS = {
     "petitplanet.exe": (0.30, 0.20, 0.68, 0.59),
 }
+
+
+# The speech bubble is laid out by the window's WIDTH (its columns are 0.26-0.74 at every shape) while its height in
+# pixels follows the width too, so on a wider picture it climbs higher up and the name plate above it with it.
+# Top of the dialogue area per window shape (width / height), measured on Petit Planet: 5:4 (1280x1024) bubble from
+# 0.787, name plate from ~0.745; 16:9 (1920x1080) bubble from 0.707, name plate from 0.674 (it was cut off at 0.75).
+# Between the two the top is interpolated, below 5:4 it stays (a bigger area is harmless), above 16:9 it follows the
+# same slope down to a floor (NOT measured: 16:10, 21:9 are an extrapolation).
+ASPECT_TOPS = {
+    "petitplanet.exe": ((1.25, 0.75), (16 / 9, 0.64)),
+}
+TOP_FLOOR = 0.45
+BOTTOM = 0.99
+
+
+def fit_region(key: str, aspect: float) -> "Region | None":
+    """Dialogue area for a window of this shape, or None if the game has no per-shape measurements."""
+    anchors = ASPECT_TOPS.get(key.casefold())
+    if not anchors or aspect <= 0:
+        return None
+    (a0, y0), (a1, y1) = anchors
+    if aspect <= a0:
+        top = y0
+    else:
+        top = y0 + (y1 - y0) * (aspect - a0) / (a1 - a0)      # linear, also past the second anchor
+    top = round(max(TOP_FLOOR, min(y0, top)), 3)
+    base = PRESETS[key.casefold()]
+    return Region(base[0], top, base[2], round(BOTTOM - top, 3))
+
+
+def region_fit(key: str, profiles: "Profiles"):
+    """Function window shape -> dialogue area for games measured per shape; None when the player saved an area of
+    their own for this game (their choice stays) or the game has no per-shape measurements."""
+    if profiles.get(key) or fit_region(key, 1.25) is None:
+        return None
+    return partial(fit_region, key)
 
 
 def answers_region(key: str) -> "Region | None":

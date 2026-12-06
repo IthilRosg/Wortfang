@@ -23,7 +23,7 @@ from .hotkeys import Hotkeys
 from .ocr import Engine, RapidEngine, read_dialog
 from .pipeline import Event, Pipeline, Status
 from .quality import assess
-from .region import PRESETS, Profiles, Region, answers_region
+from .region import PRESETS, Profiles, Region, answers_region, region_fit
 from .settings import Settings
 from .textutil import clean, repair_text
 
@@ -147,6 +147,7 @@ class Capture:
         """Apply a new region to the running capture (only when it is the window the region was picked for)."""
         if self._pipe and (hwnd is None or hwnd == self._hwnd):
             self._pipe.region = region
+            self._pipe.fit = None                 # the player's own area wins over the per-shape presets
             self._pipe.still.reset()
 
     def frame(self) -> np.ndarray | None:
@@ -182,6 +183,7 @@ class Capture:
                 dictionary=dictionary, translator=translator,
                 answers=answers_region(window.exe or window.title),
                 plate=plate_for(window.exe or window.title), buttons=buttons_for(window.exe or window.title),
+                fit=region_fit(window.exe or window.title, Profiles(paths.profiles_path())),
                 client=functools.partial(capture.client_box, window.hwnd),
                 on_event=lambda e: self._post("event", e),
                 on_status=lambda s: self._post("status", dataclasses.replace(s)))

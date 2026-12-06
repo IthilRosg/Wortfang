@@ -39,7 +39,8 @@ MAX_STALE = 5           # re-reads allowed when the picture changed during OCR (
 HELD_TIMEOUT = 4.0       # seconds a held line waits for the next reading before it is stored on its own
 RECHECK_DELAY = 1.5     # a line that ends mid-sentence is read once more after this long (the typing may have paused)
 SENTENCE_END = ".!?…\"“”»«)"
-BUTTON_LOOK = 0.5       # seconds between two looks for answer plates (the shape test is the dearest part of a look)
+ANSWER_STILL = 0.5      # seconds the answer plates must stay unchanged (the dialogue uses the detector's 0.8)
+BUTTON_LOOK = 0.5      # seconds between two looks for answer plates (the shape test is the dearest part of a look)
 MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
 BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
 
@@ -86,16 +87,19 @@ class Pipeline:
     choices: bool = False              # this pipeline reads the answer buttons (set for the second look only)
     plate: Plate | None = None         # the colour of the speech bubble: settle is judged inside it, a moving scene is ignored
     buttons: Buttons | None = None     # the answer plates (second look only): no plate on screen, no reading
+    fit: Callable[[float], Region | None] | None = None   # window shape (width/height) -> dialogue area; None: `region` stays as given
 
     def __post_init__(self) -> None:
         self.status = Status()
+        self._aspect: float | None = None
         self._answers: Pipeline | None = None
         if self.answers is not None and not self.choices:
             self._answers = Pipeline(
                 source=self.source, engine=self.engine, notebook=self.notebook, game=self.game, region=self.answers,
                 dictionary=self.dictionary, translator=self.translator, names=self.names, client=self.client,
                 clock=self.clock, ocr_timeout=self.ocr_timeout, idle_warn=float("inf"),
-                min_confidence=self.min_confidence, choices=True, buttons=self.buttons, on_event=self._answer_event)
+                min_confidence=self.min_confidence, choices=True, buttons=self.buttons, on_event=self._answer_event,
+                still=StillDetector(still_for=ANSWER_STILL))   # a menu may be up for only a second or two: settle sooner
         if not self.choices:
             self.buttons = None                    # answer plates are the second look's business, the dialogue has its bubble
         self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
@@ -186,6 +190,7 @@ class Pipeline:
             return None
         now = self.clock()
         img = self._client_view(snap.image)
+        self._refit(img)
         if is_blank(img):
             self._blank += 1
             if self._blank >= BLANK_AFTER:
@@ -224,6 +229,20 @@ class Pipeline:
             self._watchdog(now)
             return None
         return self._read(crop, thumb, now, forced)
+
+    def _refit(self, img: np.ndarray) -> None:
+        """The window changed shape (or this is the first frame): take the dialogue area measured for that shape."""
+        if self.fit is None or img.size == 0:
+            return
+        aspect = img.shape[1] / img.shape[0]
+        if self._aspect is not None and abs(aspect / self._aspect - 1) < 0.02:
+            return
+        self._aspect = aspect
+        region = self.fit(aspect)
+        if region is not None and region != self.region:
+            log.info("window shape %.2f: dialogue area %s", aspect, region)
+            self.region = region
+            self.still.reset()
 
     def _arrow(self, crop: np.ndarray, thumb: np.ndarray) -> bool:
         """True once per line: the bubble's "next" arrow shows, so the typing is over and the player may click any

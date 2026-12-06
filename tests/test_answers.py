@@ -114,3 +114,14 @@ def test_pause_stops_both_looks():
 def test_only_games_with_a_preset_look_for_answers():
     assert answers_region("PetitPlanet.exe") is not None
     assert answers_region("xdt.exe") is None
+
+
+def test_an_answer_menu_that_is_up_for_a_second_or_so_is_read_in_time():
+    # live (16:9): the player picked an answer within 1.4 s; plates are looked for every 0.5 s and the shape had to
+    # stay put for 0.8 s more, so the reading never even started. The answer look settles sooner than the dialogue.
+    p = pipe()
+    assert p._answers.still.still_for < p.still.still_for
+    step(p, 0)
+    for _ in range(4):                                                # 1.0 s of 0.25 s looks
+        step(p, 0.25)
+    assert [e.de for e in p.seen if e.speaker == "Игрок"][:1] == ["Klar, machen wir!"]

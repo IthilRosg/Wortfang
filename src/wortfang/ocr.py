@@ -80,6 +80,17 @@ ARROW_AT = (0.40, 0.60, 0.85)   # ...so a junk-shaped line is also dropped where
 ANSWER_DARK = 90          # grey level under which the plate behind an answer counts as dark (measured: ~45)
 
 
+_CJK = re.compile(r"[⺀-鿿가-힯豈-﫿＀-￯]")
+
+
+def _scrub(l: Line) -> Line:
+    """Chinese/Japanese/Korean glyphs are never German: a shop sign in the scene, or the "next" arrow that the
+    recogniser took for a "一" (live, 16:9). They are cut out; a line of nothing else is left empty and dropped."""
+    if _CJK.search(l.text) is None:
+        return l
+    return Line(re.sub(r"\s{2,}", " ", _CJK.sub("", l.text)).strip(), l.conf, l.box)
+
+
 def _junk(l: Line, size: tuple[int, int]) -> bool:
     """A shape the recogniser took for a few round letters: the blinking "next" arrow under the text, a smudge.
     `size` is (width, height) of the image that was read."""
@@ -174,7 +185,8 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
     best: tuple[float, list[Line], float] | None = None
     for scale in scales:
         seen = _resize(img, scale)
-        lines = [l for l in engine.read(seen) if not _junk(l, (seen.shape[1], seen.shape[0]))]
+        lines = [l for l in map(_scrub, engine.read(seen))
+                 if l.text and not _junk(l, (seen.shape[1], seen.shape[0]))]
         if answers:
             lines = [l for l in lines if _on_dark(img, l.box, scale)]
         if not lines and scale == scales[0]:
