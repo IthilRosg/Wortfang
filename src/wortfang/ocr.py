@@ -48,7 +48,11 @@ class RapidEngine:
         with self._lock:
             if self._ocr is None:
                 from rapidocr import RapidOCR
+                # The detector gets the crop as it is (longest side up to 960 px). Its default scales the SHORT side up
+                # to 736 px, which blows a 246x870 crop up threefold: twice the CPU for the same text (measured: 1.7 -> 0.9
+                # CPU-s and 0.84 -> 0.39 s per bubble). The price is the odd icon read as a letter: see `_junk`.
                 self._ocr = RapidOCR(params={"Rec.lang_type": self.lang,
+                                          "Det.limit_type": "max", "Det.limit_side_len": 960,
                                           "EngineConfig.onnxruntime.intra_op_num_threads": self.threads,
                                           "EngineConfig.onnxruntime.inter_op_num_threads": 1})
             res = self._ocr(img)
@@ -70,7 +74,20 @@ class Reading:
 
 
 _TERMINAL = re.compile(r"[.!?…,;:]$")
+_JUNK = re.compile(r"[oO0.·]{1,3}")
+JUNK_CONF = 0.85          # the "next" arrow read as "O"/"0"/"ooo" mostly scores 0.5-0.75 (but up to 0.94)...
+ARROW_AT = (0.40, 0.60, 0.85)   # ...so a junk-shaped line is also dropped where the arrow sits (x from, x to, y from: shares of the crop)
 ANSWER_DARK = 90          # grey level under which the plate behind an answer counts as dark (measured: ~45)
+
+
+def _junk(l: Line, size: tuple[int, int]) -> bool:
+    """A shape the recogniser took for a few round letters: the blinking "next" arrow under the text, a smudge.
+    `size` is (width, height) of the image that was read."""
+    if _JUNK.fullmatch(l.text.strip()) is None:
+        return False
+    x0, x1, y0 = ARROW_AT
+    cx, cy = (l.box[0] + l.box[2]) / 2 / size[0], (l.box[1] + l.box[3]) / 2 / size[1]
+    return l.conf < JUNK_CONF or (x0 <= cx <= x1 and cy >= y0)
 
 
 def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
@@ -82,8 +99,9 @@ def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
     body_w = max(l.box[2] for l in rest) - min(l.box[0] for l in rest)
     words = first.text.split()
     first_w = first.box[2] - first.box[0]
-    # a line that has only just started typing is as short as the name plate itself (live: "Mobai" / "IthilR")
-    just_started = len(rest) == 1 and body_w < 3 * first_w and len(rest[0].text) <= 12
+    # a line that has only just started typing is as short as the name plate itself (live: "Mobai" / "IthilR";
+    # replay: "Yunguo" / "Sie hat mich gebe", 17 letters: a quick read catches the line at that stage more often)
+    just_started = len(rest) == 1 and body_w < 3 * first_w and len(rest[0].text) <= 20
     if (len(words) <= 3 and len(first.text) <= 24 and not _TERMINAL.search(first.text.strip())
             and first.box[3] <= rest[0].box[1] + first.height * 0.5
             and (first_w < 0.5 * max(body_w, 1) or just_started)):
@@ -155,7 +173,8 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
     no name plate, and the text of each button is a row of its own (rows are joined with a newline)."""
     best: tuple[float, list[Line], float] | None = None
     for scale in scales:
-        lines = engine.read(_resize(img, scale))
+        seen = _resize(img, scale)
+        lines = [l for l in engine.read(seen) if not _junk(l, (seen.shape[1], seen.shape[0]))]
         if answers:
             lines = [l for l in lines if _on_dark(img, l.box, scale)]
         if not lines and scale == scales[0]:
