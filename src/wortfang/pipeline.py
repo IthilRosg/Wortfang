@@ -30,6 +30,7 @@ from .frames import StillDetector, is_blank, to_gray_small
 from .ocr import Engine, read_dialog
 from .quality import Quality, assess
 from .region import Region
+from .speakers import plausible_name, snap_speaker
 from .textutil import clean, key, repair_text
 from .translate import Translator
 
@@ -42,7 +43,7 @@ SENTENCE_END = ".!?…\"“”»«)"
 ANSWER_STILL = 0.5      # seconds the answer plates must stay unchanged (the dialogue uses the detector's 0.8)
 BUTTON_LOOK = 0.5      # seconds between two looks for answer plates (the shape test is the dearest part of a look)
 MAX_WAIT_IDLE = 60.0    # longest settle wait after repeated empty readings
-BLANK_AFTER = 3          # consecutive blank polls before we warn about a black frame
+BLANK_WARN = 8.0         # seconds of a black frame in a row before we warn: a scene change or a loading screen is no fault
 
 
 @dataclass
@@ -109,7 +110,7 @@ class Pipeline:
         self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
         self._inflight: Future | None = None
-        self._blank = 0
+        self._blank_since: float | None = None   # when the current run of black frames began
         self._paused = False
         self._force = False
         self._started = self.clock()
@@ -196,13 +197,14 @@ class Pipeline:
         img = self._client_view(snap.image)
         self._refit(img)
         if is_blank(img):
-            self._blank += 1
-            if self._blank >= BLANK_AFTER:
+            if self._blank_since is None:
+                self._blank_since = now
+                self.still.reset()                 # the picture is gone: what comes next is compared with nothing
+            if now - self._blank_since >= BLANK_WARN:
                 self._set("blank", "Кадр чёрный или однотонный. Возможно, игра в полноэкранном режиме: "
                                    "переключите её на оконный или «без рамки»")
-                self.still.reset()
             return None
-        self._blank = 0
+        self._blank_since = None
         crop = self.region.crop(img)
         thumb, bubble = self._thumb(crop)
         forced, self._force = self._force, False
@@ -378,7 +380,7 @@ class Pipeline:
             self._miss()
             return self._store() if self._queue else None
         speaker = reading.speaker
-        names = self.names | self.notebook.speakers(self.game)
+        names = self._cast()
         if self.choices:
             speaker = PLAYER
             options = [o for o in (repair_text(clean(x)) for x in reading.text.split("\n"))
@@ -387,7 +389,8 @@ class Pipeline:
             text = "\n".join(options)              # a button that is no German sentence is left out, the rest stays
             q = (Quality(0, 0, 0.0, True) if options else Quality(0, 0, 0.0, False, "no answers"))
         else:
-            text = repair_text(clean(reading.text))
+            speaker, said = snap_speaker(speaker, clean(reading.text), names)
+            text = repair_text(said)
             q = assess(text, confidence=reading.conf, min_confidence=self.min_confidence, names=names,
                        plated=bool(speaker))
         if not forced and self._stale < MAX_STALE and self._changed_since(thumb):
@@ -426,6 +429,11 @@ class Pipeline:
             self._enqueue(text if self.choices else line, speaker)      # (the stabiliser flattens the line breaks)
         return self._store() if self._queue else None
 
+    def _cast(self) -> frozenset[str]:
+        """The names to trust: the given ones and the speakers the notebook has seen (leaving out what an older run
+        stored as a speaker and is no name, a piece of a sentence)."""
+        return self.names | frozenset(n for n in self.notebook.speakers(self.game) if plausible_name(n))
+
     def _enqueue(self, line: str, speaker: str) -> None:
         for one in (line.split("\n") if self.choices else [line]):    # every answer button is a line of its own
             self.status.seen += 1
@@ -449,7 +457,7 @@ class Pipeline:
 
     def _record(self, line: str, speaker: str) -> Event:
         known = self.notebook.known_lemmas()
-        names = self.names | self.notebook.speakers(self.game)
+        names = self._cast()
         res = analyze(line, speaker=speaker or None, known=known, names=names)
         entries = [enrich(c, self.dictionary, self.translator) for c in res.candidates]
         ru = ""

@@ -14,9 +14,13 @@ _I_LIKE = "lI1!|i"
 _FOLD = str.maketrans({c: "i" for c in "lI1!|"} | {"0": "o"})
 
 
+# Letters of other alphabets that OCR puts in for a German one ("Həx" for "Hex"); none of them occurs in German.
+_NOT_GERMAN = str.maketrans({"ə": "e", "Ə": "E", "ı": "i", "İ": "I", "ĸ": "k", "ſ": "s"})
+
+
 def clean(text: str) -> str:
-    """NFKC, glue words hyphenated across a line break, collapse whitespace."""
-    text = unicodedata.normalize("NFKC", text)
+    """NFKC, letters that are never German put right, glue words hyphenated across a line break, collapse whitespace."""
+    text = unicodedata.normalize("NFKC", text).translate(_NOT_GERMAN)
     text = re.sub(r"(?<=\w)[-‐‑]\s*\n\s*(?=\w)", "", text)
     return re.sub(r"\s+", " ", text).strip()
 

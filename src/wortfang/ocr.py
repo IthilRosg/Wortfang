@@ -127,6 +127,32 @@ def split_speaker(lines: list[Line]) -> tuple[str, list[Line]]:
     return "", ordered
 
 
+_PAGER = re.compile(r"(?<!\d)\d{1,2}\s?/\s?\d{1,2}(?!\d)")
+COLUMN_GAP = 4.0          # a gap of this many line heights inside one row: two columns, not two words
+
+
+def looks_like_card(lines: list[Line]) -> bool:
+    """A menu, a tutorial page or a crafting list rather than somebody speaking: its text stands in several columns
+    (a list on the left, the page on the right) or it has a page counter ("Zurück 1/2"). A speech bubble is one block
+    of text, and a name plate above it. Live (16:9): three tutorial pages were recorded as lines without a speaker."""
+    if len(lines) < 3:
+        return False
+    if _PAGER.search(" ".join(l.text for l in lines)):
+        return True
+    rows: list[list[Line]] = []
+    for l in sorted(lines, key=lambda l: (l.box[1] + l.box[3]) / 2):
+        if rows and (l.box[1] + l.box[3]) / 2 - (rows[-1][-1].box[1] + rows[-1][-1].box[3]) / 2 < 0.5 * l.height:
+            rows[-1].append(l)
+        else:
+            rows.append([l])
+    wide = 0
+    for row in rows:
+        row.sort(key=lambda l: l.box[0])
+        if any(b.box[0] - a.box[2] > COLUMN_GAP * min(a.height, b.height) for a, b in zip(row, row[1:])):
+            wide += 1
+    return wide >= 2
+
+
 def _join(lines: list[Line]) -> str:
     # Reading order: top to bottom by the middle of each box; boxes whose middles are closer than half a line
     # belong to one row (they can differ by a few pixels) and go left to right. Font size may change inside one
@@ -211,6 +237,8 @@ def read_dialog(engine: Engine, img: np.ndarray, *, good: float = 0.9,
         text = "\n".join(_join(g) for g in group_buttons(lines))
     else:
         speaker, body = split_speaker(lines)
+        if not speaker and looks_like_card(body):
+            return None                       # a menu page, not speech
         text = _join(body)
     if not text:
         return None

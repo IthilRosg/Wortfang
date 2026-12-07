@@ -214,6 +214,9 @@ def test_pipeline_blank_frame_warning_and_recovery():
     p = make(src=Src(np.zeros((300, 400, 3), np.uint8)), on_status=lambda s: states.append(s.state))
     for _ in range(4):
         step(p)
+    assert p.status.state != "blank"                   # a scene change or a loading screen: no alarm yet
+    for _ in range(6):
+        step(p)
     assert p.status.state == "blank" and "полноэкранном" in p.status.message
     assert p.engine.calls == 0
     p.source.image = noise(1)

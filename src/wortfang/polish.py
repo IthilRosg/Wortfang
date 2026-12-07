@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from .textutil import is_known
+
 # "H... Hallo", "We… Wenn", "I... Ich": a fragment of 1-3 letters, an ellipsis, then a word that starts with it.
 _STUTTER = re.compile(r"\b([A-Za-zÄÖÜäöüß]{1,3})(?:\s?\.{2,}|\s?…)\s*(?=\1\w)", re.IGNORECASE)
 # a capital in the middle of a word is never German ("IthilRosg"); hyphenated compounds keep theirs after the hyphen
@@ -76,9 +78,41 @@ def apply_glossary(de: str, ru: str) -> str:
     return ru
 
 
-def translate_line(translator, line: str, names: Iterable[str] = ()) -> str:
-    """`translator.translate(line)` with the clean-up above around it."""
-    text = collapse_stutter(line)
+_UNK = re.compile(r"(\s)?⁇(\s)?")      # the model's "unknown symbol": in the middle of a sentence it stands for a dash
+_LATIN = re.compile(r"[A-Za-zÄÖÜäöüß]+")
+_CLAUSES = re.compile(r"(?<=[.!?…,;:])\s+")
+
+
+def tidy(ru: str) -> str:
+    """The target vocabulary has no long dash: the model writes "⁇" (and sometimes a doubled space) for it."""
+    ru = _UNK.sub(lambda m: " — " if m.group(1) and m.group(2) else (m.group(1) or ""), ru)
+    return re.sub(r"(?<=\S) {2,}", " ", ru)
+
+
+def left_over(de: str, ru: str, names: Iterable[str] = ()) -> bool:
+    """True when the translation still holds German: two or more words of the source, real German words, standing
+    in the Russian as they are ("Auf zum Galaktischen Базар"). Names and loan words stay Latin on purpose."""
+    skip = {w.casefold() for n in names for w in n.split()}
+    source = {w.casefold() for w in _LATIN.findall(de)}
+    stayed = [w for w in _LATIN.findall(ru) if w.casefold() in source and w.casefold() not in skip and is_known(w)]
+    return len(stayed) >= 2
+
+
+def _once(translator, text: str, names: Iterable[str]) -> str:
+    text = collapse_stutter(text)
     mine = find_names(text, names)[:len(_STAND_INS)]
     text, back = protect(text, mine)
-    return apply_glossary(line, restore(translator.translate(text), back))
+    return tidy(restore(translator.translate(text), back))
+
+
+def translate_line(translator, line: str, names: Iterable[str] = ()) -> str:
+    """`translator.translate(line)` with the clean-up above around it. A reading that still has German in it is
+    translated again in pieces (the model leaves a whole phrase alone now and then, and does better on the parts)."""
+    ru = _once(translator, line, names)
+    if left_over(line, ru, names):
+        pieces = [p for p in _CLAUSES.split(line) if p]
+        if len(pieces) > 1:
+            again = " ".join(_once(translator, p, names) for p in pieces)
+            if not left_over(line, again, names):
+                ru = again
+    return apply_glossary(line, ru)
