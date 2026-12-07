@@ -111,3 +111,13 @@ def test_a_dark_area_without_plates_costs_no_answer_reading():
     for _ in range(30):
         step(p)
     assert eng.calls == 0 and all(e.speaker != "Игрок" for e in p.seen)
+
+
+def test_the_dialogue_read_does_not_see_the_answer_plates():
+    p, _ = pipe(True)                                                 # the first pipeline owns the second look
+    img = answers_picture(True)
+    out = p._unplated(img)
+    assert out is not img and (out[90:210, 200:360] == 255).mean() > 0.9      # painted over, the original is intact
+    assert (img[90:210, 200:360] != 255).any()
+    plain = answers_picture(False)
+    assert p._unplated(plain) is plain                                # no plates: untouched

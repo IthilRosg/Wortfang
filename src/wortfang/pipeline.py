@@ -103,6 +103,7 @@ class Pipeline:
                 min_confidence=self.min_confidence, choices=True, buttons=self.buttons, on_event=self._answer_event,
                 when=(lambda: self._bubble) if self.plate is not None else None,
                 still=StillDetector(still_for=ANSWER_STILL))   # a menu may be up for only a second or two: settle sooner
+        self._mask = self.buttons if (self.answers is not None and not self.choices) else None
         if not self.choices:
             self.buttons = None                    # answer plates are the second look's business, the dialogue has its bubble
         self._stab = Stabilizer(confirmations=1)   # the settle detector already guarantees a stable picture
@@ -306,6 +307,18 @@ class Pipeline:
         x1, y1 = min(w, max(p[2] for p in plates) + pad), min(h, max(p[3] for p in plates) + pad)
         return crop[y0:y1, x0:x1] if x1 > x0 and y1 > y0 else crop
 
+    def _unplated(self, crop: np.ndarray) -> np.ndarray:
+        """The dialogue area may reach the answer buttons next to the player's character (wide windows, live run: the
+        answer got glued to the line and the name). The second look reads them, so here they are painted over."""
+        plates = self._mask.find(crop) if self._mask is not None else []
+        if not plates:
+            return crop
+        out = crop.copy()
+        h, w = crop.shape[:2]
+        for x0, y0, x1, y1 in plates:
+            out[max(0, y0 - 4):min(h, y1 + 4), max(0, x0 - 4):min(w, x1 + 4)] = 255
+        return out
+
     def _changed_since(self, thumb: np.ndarray) -> bool:
         snap = self.source.latest()
         if snap is None:
@@ -331,7 +344,7 @@ class Pipeline:
         if self._inflight is None:
             self._set("reading")
             self._inflight = self._pool.submit(functools.partial(read_dialog, answers=self.choices), self.engine,
-                                               self._plates_crop(crop) if self.choices else crop)
+                                               self._plates_crop(crop) if self.choices else self._unplated(crop))
             self._inflight_ctx = (thumb, forced, final)
             wait = self.ocr_timeout
         elif not self._inflight.done():
